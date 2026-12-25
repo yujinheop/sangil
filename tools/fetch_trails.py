@@ -74,13 +74,51 @@ def convert(js, lat0):
         W.append(r)
     return {'src': '© OpenStreetMap contributors (ODbL)', 'n': N, 'w': W, 'p': peaks, 'h': heads}
 
+def locate(m):
+    """산 이름으로 봉우리를 찾아 가운데를 맞춤(적어 둔 좌표는 대략값). 못 찾으면 적어 둔 좌표 그대로."""
+    if m.get('fixed'): return m['lat'], m['lon']
+    name = m['name'].split('(')[0]; r = 0.07
+    bb = f"{m['lat']-r},{m['lon']-r},{m['lat']+r},{m['lon']+r}"
+    try:
+        js = fetch(f'[out:json][timeout:60];node["natural"="peak"]["name"="{name}"]({bb});out;')
+    except SystemExit:
+        return m['lat'], m['lon']
+    best = None
+    for e in js['elements']:
+        dd = math.hypot(e['lat'] - m['lat'], (e['lon'] - m['lon']) * 0.79)
+        if best is None or dd < best[0]: best = (dd, e['lat'], e['lon'])
+    if best and best[0] < 0.06:
+        print(f"  봉우리 찾음: {best[1]:.4f},{best[2]:.4f}", flush=True)
+        return round(best[1], 4), round(best[2], 4)
+    return m['lat'], m['lon']
+
 if __name__ == '__main__':
+    import os
+    os.makedirs('trails', exist_ok=True)
     ms = json.load(open('tools/mountains.json', encoding='utf-8'))
-    only = set(sys.argv[1:])
+    args = sys.argv[1:]; force = '--all' in args; only = {a for a in args if a != '--all'}
+    old = {}
+    if os.path.exists('trails/index.json'):
+        old = {x['id']: x for x in json.load(open('trails/index.json', encoding='utf-8'))}
+    index = []; failed = []
     for m in ms:
-        if only and m['id'] not in only: continue
-        print(m['name'], flush=True)
-        d = convert(fetch(query(m)), m['lat'])
-        json.dump(d, open(f"trails/{m['id']}.json", 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
-        print(f"  길 {len(d['w'])}개, 점 {len(d['n'])}개, 봉우리 {len(d['p'])}곳, 출발지 {len(d['h'])}곳", flush=True)
-        time.sleep(20)
+        f = f"trails/{m['id']}.json"
+        todo = (force or not os.path.exists(f) or m['id'] not in old) and (not only or m['id'] in only)
+        if todo:
+            print(m['name'], flush=True)
+            try:
+                if m.get('fixed') or not old.get(m['id']): lat, lon = locate(m)
+                else: lat, lon = old[m['id']]['lat'], old[m['id']]['lon']
+                q = dict(m, lat=lat, lon=lon)
+                d = convert(fetch(query(q)), lat)
+                json.dump(d, open(f, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+                print(f"  길 {len(d['w'])}개, 점 {len(d['n'])}개, 봉우리 {len(d['p'])}곳, 출발지 {len(d['h'])}곳", flush=True)
+                old[m['id']] = {'lat': lat, 'lon': lon}
+                time.sleep(15)
+            except SystemExit as e:
+                print('  건너뜀:', e, flush=True); failed.append(m['name'])
+        if os.path.exists(f) and m['id'] in old:
+            index.append({'id': m['id'], 'name': m['name'], 'sub': m['sub'], 'lat': old[m['id']]['lat'],
+                          'lon': old[m['id']]['lon'], 'r': round(m['d'] * 111000 * 0.9), 'kb': round(os.path.getsize(f) / 1024)})
+    json.dump(index, open('trails/index.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
+    print('완료', len(index), '곳', '실패:', failed)
