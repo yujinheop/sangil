@@ -8,6 +8,7 @@
 <style>
 :root{--g:#1f5f3f;--g2:#e7f2ea;--ink:#17231c;--mut:#5d6b62;--ac:#e8742b;--bg:#fff}
 *{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 html,body{margin:0;height:100%;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;color:var(--ink);background:var(--bg)}
 #app{display:flex;flex-direction:column;height:100%;height:100dvh}
 header{background:var(--g);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;display:flex;gap:8px}
@@ -304,7 +305,7 @@ map.on('click',e=>{if(picking){picking=false;setStart([e.latlng.lat,e.latlng.lng
 
 /* tracking */
 /* 빠진 구간 채우기: 기록이 1분 넘게 끊겼다가 50m 넘게 떨어진 곳에서 다시 잡히면, 그 사이를 등산로를 따라 걸은 것으로 추정 */
-let lastSeen=0,est=[],estLayer=L.layerGroup().addTo(map),mtId=null;
+let sbuf=[],lastSeen=0,est=[],estLayer=L.layerGroup().addTo(map),mtId=null;
 function fillGap(a,b,ms){
   let p=null;
   if(adj.size){const [s,ds]=nearest(a),[t,dt]=nearest(b);
@@ -375,7 +376,7 @@ function beginTracking(){
 }
 $('start').onclick=()=>{
   if(straight&&!confirm('이 경로는 실제 등산로가 아닌 직선입니다.\n선을 그대로 따라가면 위험할 수 있어요.\n\n그래도 출발할까요?'))return;
-  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;joined=false;lastSeen=0;est=[];estLayer.clearLayers();moveSec=0;lastFixAt=0;climb=0;altRef=null;splits=[];nextKm=1000;lastSplitAt=0;lastSplitClimb=0;sunWarned=false;
+  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;joined=false;lastSeen=0;sbuf=[];est=[];estLayer.clearLayers();moveSec=0;lastFixAt=0;climb=0;altRef=null;splits=[];nextKm=1000;lastSplitAt=0;lastSplitClimb=0;sunWarned=false;
   beginTracking();save();
 };
 /* 길 벗어남 경고: 경로 선분까지 거리가 10m 넘는 상태가 연속 3번이면 경고 */
@@ -463,7 +464,17 @@ function onPos(p){
   if(r)checkOff(r.d);
   const gapMs=lastSeen?Date.now()-lastSeen:0;lastSeen=Date.now();
   if(last&&gapMs>60000&&dist(last,pt)>50){fillGap(last,pt,gapMs)}   // 화면이 꺼졌던 동안 빠진 구간
-  else if(last){const d=dist(last,pt);if(d<4)return;walked+=d;if(lastFixAt)moveSec+=Math.min((Date.now()-lastFixAt)/1000,30)}
+  else if(last){
+    // 가만히 있어도 GPS는 5~15m씩 흔들림: 최근 5개 위치의 평균으로 흔들림을 줄이고,
+    // 그 평균이 마지막으로 더한 점에서 (10m와 정확도 중 큰 값, 최대 25m) 넘게 벗어나야 이동으로 셈
+    sbuf.push(pt);if(sbuf.length>5)sbuf.shift();
+    const sp=[sbuf.reduce((a,q)=>a+q[0],0)/sbuf.length,sbuf.reduce((a,q)=>a+q[1],0)/sbuf.length];
+    if(p.coords.speed!=null&&p.coords.speed<0.25&&sbuf.length>=3)return;   // 위성 속도가 거의 0이면 제자리
+    const d=dist(last,sp);
+    if(d<Math.max(10,Math.min(acc,25)))return;
+    pt[0]=sp[0];pt[1]=sp[1];
+    if(lastFixAt&&d/((Date.now()-lastFixAt)/1000)>4)return;   // 초속 4m(시속 14km) 넘게 튄 점은 GPS 오류로 버림
+    walked+=d;if(lastFixAt)moveSec+=Math.min((Date.now()-lastFixAt)/1000,30)}
   lastFixAt=Date.now();
   last=pt;trackPts.push(pt);trackLine.addLatLng(pt);
   checkSplit();save();
@@ -477,8 +488,10 @@ function remain(o){
   $('sE').textContent=eta.getHours().toString().padStart(2,'0')+':'+eta.getMinutes().toString().padStart(2,'0');
   if(r<50)msg('목적지에 도착했어요! 수고하셨어요.');
 }
-function fitStats(){const st=$('stats');if(st.classList.contains('two'))return;
-  if([...st.querySelectorAll('.stat b')].some(b=>b.scrollWidth>b.clientWidth+1))st.classList.add('two')}   // 휴대폰 글씨가 크면 2칸으로
+function fitStats(){const st=$('stats'),bs=[...st.querySelectorAll('.stat b')];
+  if(!st.classList.contains('two')&&bs.some(b=>b.scrollWidth>b.clientWidth+1))st.classList.add('two');   // 휴대폰 글씨가 크면 2칸으로
+  for(const b of bs){let fs=parseFloat(getComputedStyle(b).fontSize),n=0;                               // 그래도 넘치면(예: 12:34:56) 글자를 조금씩 줄임
+    while(b.scrollWidth>b.clientWidth+1&&fs>10&&n++<30){fs-=1;b.style.fontSize=fs+'px'}}}
 function tick(){
   const ms=(pauseAt||Date.now())-t0-paused,s=Math.floor(ms/1000);
   $('sT').textContent=`${Math.floor(s/3600)}:${String(Math.floor(s/60)%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
@@ -496,7 +509,7 @@ function tick(){
     $('sN').style.color=left<60?'#d93025':''}}
   const h=ms/3.6e6;$('sS').textContent=h>0.01?(walked/1000/h).toFixed(1):'-';
 }
-$('pause').onclick=()=>{lastFixAt=0;last=null;lastSeen=0;if(pauseAt){paused+=Date.now()-pauseAt;pauseAt=0;$('pause').textContent='일시정지';msg('기록 중이에요.');keepAwake()}
+$('pause').onclick=()=>{lastFixAt=0;last=null;lastSeen=0;sbuf=[];if(pauseAt){paused+=Date.now()-pauseAt;pauseAt=0;$('pause').textContent='일시정지';msg('기록 중이에요.');keepAwake()}
   else{pauseAt=Date.now();$('pause').textContent='다시 시작';msg('일시정지했어요.')}save()};
 $('center').onclick=()=>{if(me)map.setView(me.getLatLng(),16)};
 $('stop').onclick=()=>{
