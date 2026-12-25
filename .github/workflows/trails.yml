@@ -1,0 +1,36 @@
+name: 등산로 데이터 받기
+on:
+  workflow_dispatch:
+    inputs:
+      all:
+        description: '이미 받은 산도 모두 새로 받기'
+        type: boolean
+        default: false
+  push:
+    paths: ['tools/mountains.json', 'tools/fetch_trails.py', 'tools/fetch_info.py']
+concurrency:
+  group: trails-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # 앞선 작업이 올린 등산로까지 받아서 이미 있는 산은 건너뜀
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898237+github-actions[bot]@users.noreply.github.com"
+          python3 tools/fetch_trails.py ${{ inputs.all && '--all' || '' }}
+        timeout-minutes: 120
+      - run: python3 tools/fetch_info.py
+        if: always()
+      - name: 바뀐 등산로 파일 올리기
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898237+github-actions[bot]@users.noreply.github.com"
+          git add trails
+          git diff --cached --quiet || (git commit -m "등산로 데이터 갱신" && git pull --rebase && git push)
