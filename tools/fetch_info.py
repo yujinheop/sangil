@@ -2,7 +2,7 @@
 제목은 tools/mountains.json 의 wiki(없으면 산 이름 앞부분). 동음이의 문서이거나 못 찾으면 '이름 + 지역'으로 검색.
 서울·경기 산이 아닌 글은 버림. 이미 받은 산은 다시 받지 않음(--all 이면 모두 다시)."""
 import json, os, re, sys, time, urllib.parse, urllib.request
-UA = {'User-Agent': 'sangil-trails/1.0 (github.com/yujinheop/sangil)'}
+UA = {'User-Agent': 'sangil-trails/1.0 (https://github.com/yujinheop/sangil; GitHub Actions)', 'Api-User-Agent': 'sangil-trails/1.0 (https://github.com/yujinheop/sangil)'}
 REGION = r'서울|경기|남양주|가평|양평|포천|의정부|고양|파주|성남|하남|광주시|용인|수원|안양|의왕|군포|안산시|과천|구리|양주|동두천|연천|시흥|화성|안성|이천'
 
 def get(url):
@@ -11,8 +11,11 @@ def get(url):
             return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30))
         except urllib.error.HTTPError as e:
             if e.code == 429: time.sleep(20 * (i + 1)); continue
-            if e.code == 404: return None
-            raise
+            print('  위키백과 응답', e.code, url[-40:], flush=True)
+            if e.code in (403, 404): return None
+            time.sleep(10)
+        except Exception as e:
+            print('  위키백과 오류', e, flush=True); time.sleep(10)
     return None
 
 def summary(t):
