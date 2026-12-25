@@ -1,0 +1,60 @@
+name: 안드로이드 앱 만들기
+on:
+  workflow_dispatch:
+  push:
+    paths: ['android-app/**', '.github/workflows/android.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      # 앱 서명 열쇠: 처음 한 번 만들고 캐시에 보관(같은 열쇠여야 앱을 지우지 않고 업데이트 가능)
+      - name: 서명 열쇠 불러오기
+        id: key
+        uses: actions/cache/restore@v4
+        with: { path: keystore/sangil.keystore, key: sangil-android-keystore-v1 }
+      - name: 서명 열쇠 만들기(없을 때만)
+        if: steps.key.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p keystore
+          keytool -genkeypair -keystore keystore/sangil.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -storepass android -keypass android -dname "CN=Sangil,O=Sangil,C=KR"
+      - name: 서명 열쇠 보관
+        if: steps.key.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: keystore/sangil.keystore, key: sangil-android-keystore-v1 }
+      - name: 안드로이드 프로젝트 만들기
+        working-directory: android-app
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add android
+          npx cap sync android
+          M=android/app/src/main/AndroidManifest.xml
+          for p in ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION FOREGROUND_SERVICE FOREGROUND_SERVICE_LOCATION POST_NOTIFICATIONS WAKE_LOCK; do
+            grep -q "permission.$p\"" $M || sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$p\" />\n</manifest>#" $M
+          done
+          cat $M
+          V=android/app/src/main/res/values/strings.xml
+          sed -i 's#</resources>#    <string name="capacitor_background_geolocation_notification_channel_name">등산 기록</string>\n</resources>#' $V
+      - name: APK 만들기
+        working-directory: android-app/android
+        run: |
+          mkdir -p ~/.android && cp ../../keystore/sangil.keystore ~/.android/debug.keystore
+          chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../sangil.apk
+          ls -la ../../sangil.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: sangil-apk, path: sangil.apk }
+      - name: 릴리스에 올리기
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          TAG=android-$(date +%Y%m%d-%H%M)
+          gh release create "$TAG" sangil.apk --repo "${{ github.repository }}" --target "${{ github.sha }}" --latest \
+            --title "산길 동행 안드로이드 앱 $(date +%Y-%m-%d)" \
+            --notes "휴대폰에서 sangil.apk 를 눌러 받은 뒤 설치하세요. 처음에는 '출처를 알 수 없는 앱 설치'를 허용해야 합니다. 기록 중 화면이 꺼져도 위치가 기록됩니다."

@@ -1,0 +1,11 @@
+{
+  "name": "sangil-android",
+  "private": true,
+  "description": "산길 동행 안드로이드 앱 (웹앱을 담고, 기록 중 화면이 꺼져도 위치 기록)",
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor-community/background-geolocation": "^2.0.1"
+  }
+}
