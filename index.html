@@ -19,7 +19,7 @@ button:disabled{opacity:.45}
 #map{flex:1;min-height:200px}
 #panel{background:#fff;border-top:1px solid #dfe6e1;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);max-height:52%;overflow:auto}
 #msg{font-size:14px;color:var(--mut);margin:2px 0 8px}
-#results button{display:block;width:100%;text-align:left;margin:4px 0;background:#f4f7f5;color:var(--ink)}
+#results button,.course{display:block;width:100%;text-align:left;margin:4px 0;background:#f4f7f5;color:var(--ink)}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
 .row button{flex:1}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}
@@ -46,6 +46,7 @@ button:disabled{opacity:.45}
 <button id="useGps">출발지: 현재 위치</button>
 <button id="pickMap">출발지: 지도에서 선택</button>
 </div>
+<div id="courses"></div>
 <div class="row"><button class="pri" id="start" disabled>출발</button></div>
 </div>
 <div id="track" hidden>
@@ -71,6 +72,7 @@ button:disabled{opacity:.45}
 {
 const $=id=>document.getElementById(id);
 const map=L.map('map',{zoomControl:true}).setView([37.45,127.05],12);
+const mapRO=new ResizeObserver(()=>map.invalidateSize());mapRO.observe(document.getElementById('map'));
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const R=6371000,rad=d=>d*Math.PI/180;
@@ -78,7 +80,7 @@ const dist=(a,b)=>{const dLa=rad(b[0]-a[0]),dLo=rad(b[1]-a[1]);const h=Math.sin(
 const msg=t=>$('msg').textContent=t;
 
 let nodes=new Map(),adj=new Map(),trailLayer=L.layerGroup().addTo(map),peakLayer=L.layerGroup().addTo(map);
-let dest=null,startPt=null,startMk=null,routeLine=null,route=[],picking=false;
+let heads=[],dest=null,startPt=null,startMk=null,routeLine=null,route=[],picking=false;
 
 async function search(){
   const q=$('q').value.trim();if(!q)return;
@@ -96,18 +98,25 @@ async function search(){
 async function loadMountain(lat,lon){
   $('results').innerHTML='';msg('등산로를 불러오는 중… (10~20초)');
   map.setView([lat,lon],14);
-  const d=0.035,bb=[lat-d,lon-d,lat+d,lon+d].join(',');
-  const ql=`[out:json][timeout:40];(way["highway"~"^(path|footway|track|steps|bridleway)$"](${bb});node["natural"="peak"](${bb}););out body;>;out skel qt;`;
-  try{
-    const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(ql)});
-    const js=await r.json();build(js);
-  }catch(e){msg('등산로를 불러오지 못했어요. 잠시 후 다시 시도하세요.')}
+  const d=0.03,bb=[lat-d,lon-d,lat+d,lon+d].join(',');
+  const ql=`[out:json][timeout:40];(way["highway"~"^(path|footway|track|steps|bridleway)$"](${bb});node["natural"="peak"](${bb});node["highway"="trailhead"](${bb});node["railway"="station"](${bb});node["amenity"="place_of_worship"]["name"](${bb});node["place"~"^(locality|hamlet|village)$"]["name"](${bb}););out body;>;out skel qt;`;
+  const servers=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+  for(let i=0;i<servers.length;i++){
+    try{
+      const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),30000);
+      const r=await fetch(servers[i]+'?data='+encodeURIComponent(ql),{signal:ctl.signal});
+      clearTimeout(tm);
+      if(!r.ok)throw new Error(r.status);
+      const js=await r.json();build(js);return;
+    }catch(e){msg(`등산로 서버 ${i+1}곳 실패, 다른 서버로 다시 시도 중…`)}
+  }
+  msg('등산로를 불러오지 못했어요. 잠시 후 다시 시도하세요.')
 }
 
 function build(js){
   nodes=new Map();adj=new Map();trailLayer.clearLayers();peakLayer.clearLayers();
-  const peaks=[];
-  for(const e of js.elements)if(e.type==='node'){nodes.set(e.id,[e.lat,e.lon]);if(e.tags&&e.tags.natural==='peak')peaks.push(e)}
+  const peaks=[];heads=[];
+  for(const e of js.elements)if(e.type==='node'){nodes.set(e.id,[e.lat,e.lon]);if(e.tags&&e.tags.natural==='peak')peaks.push(e);else if(e.tags&&e.tags.name)heads.push({pt:[e.lat,e.lon],name:headName(e.tags)})}
   const link=(a,b)=>{const w=dist(nodes.get(a),nodes.get(b));(adj.get(a)||adj.set(a,[]).get(a)).push([b,w]);(adj.get(b)||adj.set(b,[]).get(b)).push([a,w])};
   for(const e of js.elements)if(e.type==='way'){
     const pts=e.nodes.filter(n=>nodes.has(n));
@@ -127,7 +136,7 @@ function build(js){
 
 map.on('contextmenu',e=>{if(nodes.size)setDest({lat:e.latlng.lat,lon:e.latlng.lng,tags:{}},'선택한 지점')});
 
-function setDest(p,nm){dest={pt:[p.lat,p.lon],name:nm};updatePlan()}
+function setDest(p,nm){dest={pt:[p.lat,p.lon],name:nm};updatePlan();courses()}
 
 function nearest(pt){let best=null,bd=1e12;for(const [id] of adj){const d=dist(pt,nodes.get(id));if(d<bd){bd=d;best=id}}return [best,bd]}
 
@@ -163,6 +172,16 @@ function updatePlan(){
   $('info').innerHTML=html;
   $('start').disabled=!(dest&&startPt);
 }
+function headName(t){const n=t.name;if(t.railway==='station')return n.endsWith('역')?n:n+'역';if(t.highway==='trailhead')return n+' 입구';return n}
+function courses(){
+  const out=document.getElementById('courses');if(!dest||!adj.size){out.innerHTML='';return}
+  const [t]=nearest(dest.pt);const seen=new Set(),list=[];
+  for(const h of heads){const [s,ds]=nearest(h.pt);if(!s||ds>600||seen.has(s))continue;seen.add(s);
+    const p=dijkstra(s,t);if(!p)continue;const r=[h.pt,...p,dest.pt];const len=lenOf(r);if(len<300)continue;list.push({name:h.name,r,len})}
+  list.sort((a,b)=>a.len-b.len);courseList=list.slice(0,8);
+  out.innerHTML=courseList.length?'<div style="font-size:14px;color:var(--mut);margin-top:8px">코스 비교 (출발지 → 목적지)</div>'+courseList.map((c,i)=>`<button data-c="${i}" class="course"><b>${esc(c.name)}</b> 출발 · ${(c.len/1000).toFixed(1)}km · 약 ${fmtMin(c.len/1000/2.5*60)}</button>`).join(''):'<div style="font-size:14px;color:var(--mut);margin-top:8px">주변 출발지 정보가 없어요. 출발지를 직접 정하세요.</div>';
+}
+let courseList=[];
 const lenOf=a=>a.reduce((s,p,i)=>i?s+dist(a[i-1],p):0,0);
 const fmtMin=m=>m>=60?`${Math.floor(m/60)}시간 ${Math.round(m%60)}분`:`${Math.round(m)}분`;
 
@@ -228,6 +247,9 @@ $('stop').onclick=()=>{
   const again=document.createElement('button');again.textContent='새로 시작';again.className='pri';again.onclick=()=>location.reload();
   $('track').appendChild(again);
 };
+$('courses').onclick=e=>{const b=e.target.closest('button');if(!b)return;const c=courseList[b.dataset.c];
+  document.querySelectorAll('.course').forEach(x=>x.style.outline='');b.style.outline='3px solid var(--ac)';
+  setStart(c.r[0]);msg(c.name+' 출발 코스를 골랐어요.')};
 $('go').onclick=search;
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
 }
