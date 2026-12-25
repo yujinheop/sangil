@@ -1,0 +1,12 @@
+{
+  "appId": "io.github.yujinheop.sangil",
+  "appName": "산길 동행",
+  "webDir": "www",
+  "server": {
+    "url": "https://yujinheop.github.io/sangil/",
+    "allowNavigation": ["yujinheop.github.io"]
+  },
+  "android": {
+    "useLegacyBridge": true
+  }
+}
