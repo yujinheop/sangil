@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>산길 동행</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--g:#1f5f3f;--g2:#e7f2ea;--ink:#17231c;--mut:#5d6b62;--ac:#e8742b;--bg:#fff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;color:var(--ink);background:var(--bg)}
+#app{display:flex;flex-direction:column;height:100%;height:100dvh}
+header{background:var(--g);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;display:flex;gap:8px}
+header input{flex:1;font-size:16px;padding:10px 12px;border:0;border-radius:10px}
+button{font:inherit;font-size:15px;border:0;border-radius:10px;padding:10px 14px;background:var(--g2);color:var(--g);min-height:44px;cursor:pointer}
+button.pri{background:var(--ac);color:#fff;font-weight:700}
+button.dark{background:#fff;color:var(--g);font-weight:700}
+button:disabled{opacity:.45}
+#map{flex:1;min-height:200px}
+#panel{background:#fff;border-top:1px solid #dfe6e1;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);max-height:52%;overflow:auto}
+#msg{font-size:14px;color:var(--mut);margin:2px 0 8px}
+#results button{display:block;width:100%;text-align:left;margin:4px 0;background:#f4f7f5;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.row button{flex:1}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}
+.stat{background:var(--g2);border-radius:10px;padding:8px}
+.stat b{display:block;font-size:20px;color:var(--g)}
+.stat span{font-size:12px;color:var(--mut)}
+.big b{font-size:26px}
+.tag{display:inline-block;background:#fff3ea;color:#a4480f;border-radius:8px;padding:2px 8px;font-size:13px;margin:2px 4px 2px 0}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+<input id="q" placeholder="산 이름 검색 (예: 청계산)" enterkeyhint="search">
+<button class="dark" id="go">검색</button>
+</header>
+<div id="map"></div>
+<div id="panel">
+<div id="msg">산 이름을 검색하세요.</div>
+<div id="results"></div>
+<div id="plan" hidden>
+<div id="info"></div>
+<div class="row">
+<button id="useGps">출발지: 현재 위치</button>
+<button id="pickMap">출발지: 지도에서 선택</button>
+</div>
+<div class="row"><button class="pri" id="start" disabled>출발</button></div>
+</div>
+<div id="track" hidden>
+<div class="stats">
+<div class="stat big"><b id="sT">0:00:00</b><span>경과 시간</span></div>
+<div class="stat big"><b id="sD">0.00</b><span>걸은 거리(km)</span></div>
+<div class="stat big"><b id="sR">-</b><span>남은 거리(km)</span></div>
+<div class="stat"><b id="sE">-</b><span>예상 도착</span></div>
+<div class="stat"><b id="sA">-</b><span>고도(m)</span></div>
+<div class="stat"><b id="sS">-</b><span>평균 속도(km/h)</span></div>
+</div>
+<div class="row">
+<button id="pause">일시정지</button>
+<button id="center">내 위치로</button>
+<button id="stop">종료</button>
+</div>
+<div id="wl" style="font-size:13px;color:var(--mut)"></div>
+</div>
+</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const map=L.map('map',{zoomControl:true}).setView([37.45,127.05],12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const R=6371000,rad=d=>d*Math.PI/180;
+const dist=(a,b)=>{const dLa=rad(b[0]-a[0]),dLo=rad(b[1]-a[1]);const h=Math.sin(dLa/2)**2+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+const msg=t=>$('msg').textContent=t;
+
+let nodes=new Map(),adj=new Map(),trailLayer=L.layerGroup().addTo(map),peakLayer=L.layerGroup().addTo(map);
+let dest=null,startPt=null,startMk=null,routeLine=null,route=[],picking=false;
+
+async function search(){
+  const q=$('q').value.trim();if(!q)return;
+  msg('검색 중…');$('results').innerHTML='';
+  try{
+    const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=6&accept-language=ko&q='+encodeURIComponent(q));
+    const js=await r.json();
+    if(!js.length){msg('결과가 없어요. 다른 이름으로 검색해 보세요.');return}
+    msg('산을 고르세요.');
+    $('results').innerHTML=js.map((x,i)=>`<button data-i="${i}">${esc(x.display_name.split(',').slice(0,3).join(','))}</button>`).join('');
+    $('results').onclick=e=>{const b=e.target.closest('button');if(!b)return;const x=js[b.dataset.i];loadMountain(+x.lat,+x.lon)};
+  }catch(e){msg('검색에 실패했어요. 인터넷 연결을 확인하세요.')}
+}
+
+async function loadMountain(lat,lon){
+  $('results').innerHTML='';msg('등산로를 불러오는 중… (10~20초)');
+  map.setView([lat,lon],14);
+  const d=0.035,bb=[lat-d,lon-d,lat+d,lon+d].join(',');
+  const ql=`[out:json][timeout:40];(way["highway"~"^(path|footway|track|steps|bridleway)$"](${bb});node["natural"="peak"](${bb}););out body;>;out skel qt;`;
+  try{
+    const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(ql)});
+    const js=await r.json();build(js);
+  }catch(e){msg('등산로를 불러오지 못했어요. 잠시 후 다시 시도하세요.')}
+}
+
+function build(js){
+  nodes=new Map();adj=new Map();trailLayer.clearLayers();peakLayer.clearLayers();
+  const peaks=[];
+  for(const e of js.elements)if(e.type==='node'){nodes.set(e.id,[e.lat,e.lon]);if(e.tags&&e.tags.natural==='peak')peaks.push(e)}
+  const link=(a,b)=>{const w=dist(nodes.get(a),nodes.get(b));(adj.get(a)||adj.set(a,[]).get(a)).push([b,w]);(adj.get(b)||adj.set(b,[]).get(b)).push([a,w])};
+  for(const e of js.elements)if(e.type==='way'){
+    const pts=e.nodes.filter(n=>nodes.has(n));
+    for(let i=1;i<pts.length;i++)link(pts[i-1],pts[i]);
+    L.polyline(pts.map(n=>nodes.get(n)),{color:'#8a5a2b',weight:3,opacity:.7,dashArray:'6 5'}).addTo(trailLayer);
+  }
+  peaks.forEach(p=>{
+    const nm=(p.tags.name||'이름 없는 봉우리')+(p.tags.ele?` (${Math.round(p.tags.ele)}m)`:'');
+    L.circleMarker([p.lat,p.lon],{radius:9,color:'#fff',weight:2,fillColor:'#c0392b',fillOpacity:1})
+      .bindTooltip(nm,{permanent:!!p.tags.name&&peaks.length<15,direction:'top'})
+      .on('click',()=>setDest(p,nm)).addTo(peakLayer);
+  });
+  $('plan').hidden=false;
+  msg(peaks.length?`봉우리 ${peaks.length}곳을 찾았어요. 빨간 점(목적지)을 누르세요.`:'봉우리 정보가 없어요. 지도를 길게 눌러 목적지를 정할 수 있어요.');
+  $('info').innerHTML='';
+}
+
+map.on('contextmenu',e=>{if(nodes.size)setDest({lat:e.latlng.lat,lon:e.latlng.lng,tags:{}},'선택한 지점')});
+
+function setDest(p,nm){dest={pt:[p.lat,p.lon],name:nm};updatePlan()}
+
+function nearest(pt){let best=null,bd=1e12;for(const [id] of adj){const d=dist(pt,nodes.get(id));if(d<bd){bd=d;best=id}}return [best,bd]}
+
+function dijkstra(s,t){
+  const D=new Map([[s,0]]),P=new Map(),h=[[0,s]],seen=new Set();
+  const push=x=>{h.push(x);let i=h.length-1;while(i){const p=(i-1)>>1;if(h[p][0]<=h[i][0])break;[h[p],h[i]]=[h[i],h[p]];i=p}};
+  const pop=()=>{const top=h[0],last=h.pop();if(h.length){h[0]=last;let i=0;for(;;){let l=2*i+1,r=l+1,m=i;if(l<h.length&&h[l][0]<h[m][0])m=l;if(r<h.length&&h[r][0]<h[m][0])m=r;if(m===i)break;[h[m],h[i]]=[h[i],h[m]];i=m}}return top};
+  while(h.length){const [d,u]=pop();if(seen.has(u))continue;seen.add(u);if(u===t)break;
+    for(const [v,w] of adj.get(u)||[]){const nd=d+w;if(nd<(D.get(v)??1e15)){D.set(v,nd);P.set(v,u);push([nd,v])}}}
+  if(!D.has(t))return null;const path=[t];let c=t;while(c!==s){c=P.get(c);path.push(c)}return path.reverse().map(n=>nodes.get(n));
+}
+
+function updatePlan(){
+  if(routeLine){map.removeLayer(routeLine);routeLine=null}
+  route=[];
+  let html=dest?`<span class="tag">목적지</span><b>${esc(dest.name)}</b>`:'<span style="color:var(--mut)">목적지(빨간 점)를 고르세요.</span>';
+  if(startPt)html+=`<br><span class="tag">출발지</span>정해짐`;
+  if(dest&&startPt){
+    const [s,ds]=nearest(startPt),[t,dt]=nearest(dest.pt);
+    const p=s&&t?dijkstra(s,t):null;
+    if(p&&ds<800){
+      route=[startPt,...p,dest.pt];
+      routeLine=L.polyline(route,{color:'#e8742b',weight:6,opacity:.9}).addTo(map);
+      map.fitBounds(routeLine.getBounds(),{padding:[30,30]});
+      const len=lenOf(route);
+      html+=`<br>경로 <b>${(len/1000).toFixed(2)}km</b> · 예상 <b>${fmtMin(len/1000/2.5*60)}</b> <span style="font-size:13px;color:var(--mut)">(평균 시속 2.5km 기준, 참고용)</span>`;
+    }else{
+      route=[startPt,dest.pt];
+      routeLine=L.polyline(route,{color:'#e8742b',weight:4,dashArray:'4 8'}).addTo(map);
+      html+=`<br><span style="font-size:14px;color:#a4480f">등산로로 이어진 경로를 찾지 못해 직선거리(${(dist(startPt,dest.pt)/1000).toFixed(2)}km)로 표시해요.</span>`;
+    }
+  }
+  $('info').innerHTML=html;
+  $('start').disabled=!(dest&&startPt);
+}
+const lenOf=a=>a.reduce((s,p,i)=>i?s+dist(a[i-1],p):0,0);
+const fmtMin=m=>m>=60?`${Math.floor(m/60)}시간 ${Math.round(m%60)}분`:`${Math.round(m)}분`;
+
+function setStart(pt){startPt=pt;if(startMk)map.removeLayer(startMk);
+  startMk=L.circleMarker(pt,{radius:9,color:'#fff',weight:2,fillColor:'#1f5f3f',fillOpacity:1}).bindTooltip('출발지').addTo(map);updatePlan()}
+
+$('useGps').onclick=()=>{
+  if(!navigator.geolocation){msg('이 기기에서는 위치를 쓸 수 없어요.');return}
+  msg('현재 위치를 찾는 중…');
+  navigator.geolocation.getCurrentPosition(p=>{setStart([p.coords.latitude,p.coords.longitude]);msg('출발지를 현재 위치로 정했어요.')},
+    e=>msg('위치를 가져오지 못했어요. 설정에서 사파리(브라우저) 위치 권한을 허용하세요.'),{enableHighAccuracy:true,timeout:15000});
+};
+$('pickMap').onclick=()=>{picking=true;msg('지도에서 출발 지점을 누르세요.')};
+map.on('click',e=>{if(picking){picking=false;setStart([e.latlng.lat,e.latlng.lng]);msg('출발지를 정했어요.')}});
+
+/* tracking */
+let watch=null,t0=0,paused=0,pauseAt=0,walked=0,last=null,trackPts=[],trackLine=null,me=null,timer=null,wake=null;
+async function keepAwake(){try{if('wakeLock' in navigator){wake=await navigator.wakeLock.request('screen');$('wl').textContent='화면 꺼짐 방지 켜짐 · 기록 중에는 화면을 켜 두세요.'}else $('wl').textContent='화면이 꺼지면 기록이 멈춰요. 설정에서 자동 잠금을 "안 함"으로 하세요.'}catch(e){$('wl').textContent='화면이 꺼지면 기록이 멈춰요. 자동 잠금을 "안 함"으로 하세요.'}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&watch!==null&&!pauseAt)keepAwake()});
+
+$('start').onclick=()=>{
+  $('plan').hidden=true;$('results').innerHTML='';$('track').hidden=false;msg('기록 중이에요.');
+  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];
+  trackLine=L.polyline([],{color:'#2563eb',weight:5}).addTo(map);
+  watch=navigator.geolocation.watchPosition(onPos,e=>msg('위치 신호가 약해요…'),{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+  timer=setInterval(tick,1000);keepAwake();
+};
+function onPos(p){
+  if(pauseAt)return;
+  const pt=[p.coords.latitude,p.coords.longitude],acc=p.coords.accuracy||99;
+  if(!me)me=L.circleMarker(pt,{radius:10,color:'#fff',weight:3,fillColor:'#2563eb',fillOpacity:1}).addTo(map);else me.setLatLng(pt);
+  if(p.coords.altitude!=null)$('sA').textContent=Math.round(p.coords.altitude);
+  if(acc>40)return;
+  if(last){const d=dist(last,pt);if(d<4)return;walked+=d}
+  last=pt;trackPts.push(pt);trackLine.addLatLng(pt);
+  try{localStorage.setItem('sangil-track',JSON.stringify({t0,walked,pts:trackPts.slice(-2000)}))}catch(e){}
+  remain(pt);
+}
+function remain(pt){
+  if(!route.length)return;
+  let bi=0,bd=1e12;route.forEach((q,i)=>{const d=dist(pt,q);if(d<bd){bd=d;bi=i}});
+  const r=bd+lenOf(route.slice(bi));
+  $('sR').textContent=(r/1000).toFixed(2);
+  const hrs=(Date.now()-t0-paused)/3.6e6,kmh=walked>100&&hrs>0?walked/1000/hrs:2.5;
+  const eta=new Date(Date.now()+r/1000/Math.max(kmh,1)*3.6e6);
+  $('sE').textContent=eta.getHours().toString().padStart(2,'0')+':'+eta.getMinutes().toString().padStart(2,'0');
+  if(r<50)msg('목적지에 도착했어요! 수고하셨어요.');
+}
+function tick(){
+  const ms=(pauseAt||Date.now())-t0-paused,s=Math.floor(ms/1000);
+  $('sT').textContent=`${Math.floor(s/3600)}:${String(Math.floor(s/60)%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  $('sD').textContent=(walked/1000).toFixed(2);
+  const h=ms/3.6e6;$('sS').textContent=h>0.01?(walked/1000/h).toFixed(1):'-';
+}
+$('pause').onclick=()=>{if(pauseAt){paused+=Date.now()-pauseAt;pauseAt=0;$('pause').textContent='일시정지';msg('기록 중이에요.');keepAwake()}
+  else{pauseAt=Date.now();$('pause').textContent='다시 시작';msg('일시정지했어요.')}};
+$('center').onclick=()=>{if(me)map.setView(me.getLatLng(),16)};
+$('stop').onclick=()=>{
+  if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;clearInterval(timer);tick();
+  try{wake&&wake.release()}catch(e){}
+  msg(`종료: ${$('sT').textContent} 동안 ${(walked/1000).toFixed(2)}km 걸었어요.`);
+  $('stop').disabled=true;$('pause').disabled=true;
+  const again=document.createElement('button');again.textContent='새로 시작';again.className='pri';again.onclick=()=>location.reload();
+  $('track').appendChild(again);
+};
+$('go').onclick=search;
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
+}
+</script>
+</body>
+</html>
