@@ -66,17 +66,18 @@ button:disabled{opacity:.45}
 <div id="where"><div>📍 <b>현위치</b> <span id="wNow">위치 찾는 중…</span></div><div>🏁 <b>목적지</b> <span id="wDest">-</span></div></div>
 <div class="stats" id="stats">
 <div class="stat big"><b id="sT">0:00:00</b><span>경과 시간</span></div>
-<div class="stat big"><b id="sD">0.00</b><span>걸은 거리(km)</span></div>
-<div class="stat big"><b id="sR">-</b><span>남은 거리(km)</span></div>
+<div class="stat big"><b id="sD">0.00</b><span>걸은 km</span></div>
+<div class="stat big"><b id="sR">-</b><span>남은 km</span></div>
 <div class="stat"><b id="sE">-</b><span>예상 도착</span></div>
 <div class="stat"><b id="sA">-</b><span>고도(m)</span></div>
-<div class="stat"><b id="sS">-</b><span>평균 속도(km/h)</span></div>
+<div class="stat"><b id="sS">-</b><span>평균 km/h</span></div>
 <div class="stat"><b id="sU">0</b><span>오른 높이(m)</span></div>
-<div class="stat"><b id="sM" style="font-size:17px">0:00</b><span>움직인 / 쉰 시간</span></div>
-<div class="stat"><b id="sP">0</b><span>걸음 수(대략)</span></div>
-<div class="stat"><b id="sH">-</b><span>정상까지 높이(m)</span></div>
+<div class="stat"><b id="sM">0:00</b><span>움직인 시간</span></div>
+<div class="stat"><b id="sRest">0:00</b><span>쉰 시간</span></div>
+<div class="stat"><b id="sP">0</b><span>걸음 수</span></div>
+<div class="stat"><b id="sH">-</b><span>정상까지(m)</span></div>
 <div class="stat"><b id="sN">-</b><span>일몰</span></div>
-<div class="stat"><b id="sW">0.0</b><span>물 권장(L, 대략)</span></div>
+<div class="stat"><b id="sW">0.0</b><span>물 권장(L)</span></div>
 <div class="stat" style="grid-column:1/-1;display:flex;align-items:center;gap:10px"><div style="flex:1"><b id="sC">0</b><span>소모 칼로리(kcal, 대략)</span></div><button id="wt" style="min-height:36px;padding:6px 10px;font-size:13px">몸무게 65kg</button></div>
 </div>
 <div class="row">
@@ -485,7 +486,7 @@ function tick(){
   $('sC').textContent=kcal();
   $('sU').textContent=Math.round(climb);
   const mv=Math.floor(moveSec/60),rs=Math.max(0,Math.floor(s/60)-mv),f=m=>`${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`;
-  $("sM").textContent=`${f(mv)}/${f(rs)}`;
+  $("sM").textContent=f(mv);$("sRest").textContent=f(rs);
   $('sP').textContent=Math.round(walked/0.65).toLocaleString();
   $('sH').textContent=dest&&dest.ele!=null&&altNow!=null?Math.max(0,Math.round(dest.ele-altNow)):'-';
   $('sW').textContent=(moveSec/3600*0.5).toFixed(1);
