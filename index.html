@@ -64,6 +64,7 @@ button:disabled{opacity:.45}
 <div class="stat"><b id="sE">-</b><span>예상 도착</span></div>
 <div class="stat"><b id="sA">-</b><span>고도(m)</span></div>
 <div class="stat"><b id="sS">-</b><span>평균 속도(km/h)</span></div>
+<div class="stat" style="grid-column:1/-1;display:flex;align-items:center;gap:10px"><div style="flex:1"><b id="sC">0</b><span>소모 칼로리(kcal, 대략)</span></div><button id="wt" style="min-height:36px;padding:6px 10px;font-size:13px">몸무게 65kg</button></div>
 </div>
 <div class="row">
 <button id="pause">일시정지</button>
@@ -254,7 +255,7 @@ async function keepAwake(){try{if('wakeLock' in navigator){wake=await navigator.
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&watch!==null&&!pauseAt)keepAwake()});
 
 const KEY='sangil-track';
-function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,moveSec,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
 function beginTracking(){
   $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;
   trackLine=L.polyline(trackPts,{color:'#2563eb',weight:5}).addTo(map);
@@ -265,10 +266,16 @@ function beginTracking(){
 }
 $('start').onclick=()=>{
   if(straight&&!confirm('이 경로는 실제 등산로가 아닌 직선입니다.\n선을 그대로 따라가면 위험할 수 있어요.\n\n그래도 출발할까요?'))return;
-  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;
+  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;moveSec=0;lastFixAt=0;
   beginTracking();save();
 };
 /* 길 벗어남 경고: 경로 선분까지 거리가 10m 넘는 상태가 연속 3번이면 경고 */
+/* 칼로리(대략): 몸무게 × 등산 운동강도 6.0(MET) × 실제로 움직인 시간. 쉬는 시간·일시정지는 빼고 계산 */
+let moveSec=0,lastFixAt=0;
+const getW=()=>+(localStorage.getItem('sangil-weight')||65);
+const kcal=()=>Math.round(getW()*6.0*moveSec/3600);
+$('wt').onclick=()=>{const v=prompt('몸무게(kg)를 입력하세요. 칼로리 계산에만 쓰고 휴대폰에만 저장돼요.',getW());if(v&&+v>20&&+v<200){localStorage.setItem('sangil-weight',Math.round(+v));$('wt').textContent=`몸무게 ${Math.round(+v)}kg`;tick()}};
+$('wt').textContent=`몸무게 ${getW()}kg`;
 const OFF_M=10,OFF_N=3;let off=0,offOn=false,actx=null,lastBeep=0;
 function unlockSound(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}}
 function beep(){if(!actx)return;try{const t=actx.currentTime;[0,.35].forEach(d=>{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.4,t+d);g.gain.exponentialRampToValueAtTime(.001,t+d+.3);o.start(t+d);o.stop(t+d+.3)})}catch(e){}}
@@ -301,7 +308,8 @@ function onPos(p){
   if(acc>40)return;
   const r=route.length>1?onRoute(pt):null;
   if(r)checkOff(r.d);
-  if(last){const d=dist(last,pt);if(d<4)return;walked+=d}
+  if(last){const d=dist(last,pt);if(d<4)return;walked+=d;if(lastFixAt)moveSec+=Math.min((Date.now()-lastFixAt)/1000,30)}
+  lastFixAt=Date.now();
   last=pt;trackPts.push(pt);trackLine.addLatLng(pt);
   save();
   if(r)remain(r);
@@ -318,9 +326,10 @@ function tick(){
   const ms=(pauseAt||Date.now())-t0-paused,s=Math.floor(ms/1000);
   $('sT').textContent=`${Math.floor(s/3600)}:${String(Math.floor(s/60)%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
   $('sD').textContent=(walked/1000).toFixed(2);
+  $('sC').textContent=kcal();
   const h=ms/3.6e6;$('sS').textContent=h>0.01?(walked/1000/h).toFixed(1):'-';
 }
-$('pause').onclick=()=>{if(pauseAt){paused+=Date.now()-pauseAt;pauseAt=0;$('pause').textContent='일시정지';msg('기록 중이에요.');keepAwake()}
+$('pause').onclick=()=>{lastFixAt=0;last=null;if(pauseAt){paused+=Date.now()-pauseAt;pauseAt=0;$('pause').textContent='일시정지';msg('기록 중이에요.');keepAwake()}
   else{pauseAt=Date.now();$('pause').textContent='다시 시작';msg('일시정지했어요.')}save()};
 $('center').onclick=()=>{if(me)map.setView(me.getLatLng(),16)};
 $('stop').onclick=()=>{
@@ -329,7 +338,7 @@ $('stop').onclick=()=>{
   $('offroute').hidden=true;
   if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;clearInterval(timer);tick();
   try{wake&&wake.release()}catch(e){}
-  msg(`종료: ${$('sT').textContent} 동안 ${(walked/1000).toFixed(2)}km 걸었어요.`);
+  msg(`종료: ${$('sT').textContent} 동안 ${(walked/1000).toFixed(2)}km 걸었어요. 약 ${kcal()}kcal 소모.`);
   $('stop').disabled=true;$('pause').disabled=true;
   const again=document.createElement('button');again.textContent='새로 시작';again.className='pri';again.onclick=()=>location.reload();
   $('track').appendChild(again);
@@ -347,7 +356,7 @@ function offerResume(){
   $('results').innerHTML=`<div class="warn" style="background:#fff3ea;color:#7a3a0c;border-color:#e8742b">끝나지 않은 기록이 있어요<br><span style="font-weight:400">${esc(st.dest?st.dest.name:'')} · ${(st.walked/1000).toFixed(2)}km · ${ago}분 전 저장</span></div><div class="row"><button class="pri" id="resYes">이어서 기록</button><button id="resNo">버리고 새로 시작</button></div>`;
   $('resNo').onclick=()=>{if(!confirm('저장된 기록을 지울까요?'))return;try{localStorage.removeItem(KEY)}catch(e){}$('results').innerHTML='';msg('산 이름을 검색하세요.');showSaved()};
   $('resYes').onclick=()=>{
-    ({t0,paused,pauseAt,walked}=st);trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;last=null;off=0;
+    ({t0,paused,pauseAt,walked}=st);moveSec=st.moveSec||0;lastFixAt=0;trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;last=null;off=0;
     if(route.length)routeLine=L.polyline(route,{color:straight?'#d93025':'#e8742b',weight:straight?4:6,opacity:.9,dashArray:straight?'4 8':null}).addTo(map);
     if(dest)destMk=L.circleMarker(dest.pt,{radius:12,color:'#c0392b',weight:3,fill:false}).bindTooltip(dest.name,{permanent:true,direction:'top'}).addTo(map);
     beginTracking();tick();
