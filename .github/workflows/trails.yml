@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   push:
-    paths: ['tools/mountains.json', 'tools/fetch_trails.py', 'tools/fetch_info.py']
+    paths: ['tools/mountains.json', 'tools/fetch_trails.py', 'tools/fetch_info.py', 'tools/add_elev.py']
 concurrency:
   group: trails-${{ github.ref }}
   cancel-in-progress: false
@@ -26,6 +26,8 @@ jobs:
           python3 tools/fetch_trails.py ${{ inputs.all && '--all' || '' }}
         timeout-minutes: 120
       - run: python3 tools/fetch_info.py
+        if: always()
+      - run: pip install pillow && python3 tools/add_elev.py   # 등산로 점마다 높이(난이도 계산용)
         if: always()
       - name: 바뀐 등산로 파일 올리기
         if: always()
