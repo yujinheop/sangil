@@ -36,6 +36,7 @@ button:disabled{opacity:.45}
 .big b{font-size:26px}
 .warn{background:#fdecea;color:#a3221b;border:2px solid #d93025;border-radius:10px;padding:8px 10px;font-weight:700;margin:6px 0}
 #pocketOv{position:fixed;inset:0;z-index:5000;background:#000;color:#555;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;touch-action:none;user-select:none;-webkit-user-select:none}#pocketOv[hidden]{display:none}#pkInfo{font-size:22px;color:#666;text-align:center}#pkWarn{font-size:20px;color:#d93025;font-weight:700;text-align:center}#pkHint{font-size:14px;color:#444}
+#newVer{background:#e7f2ea;color:var(--g);font-weight:700;border-radius:10px;padding:8px 10px;margin:4px 0;font-size:15px}#newVer button{margin-left:6px;background:var(--g);color:#fff;min-height:36px;padding:6px 12px}
 #offroute.info{background:#1f5f3f;font-size:16px}
 #offroute{position:fixed;left:56px;right:10px;top:calc(env(safe-area-inset-top) + 104px);z-index:1000;background:#d93025;color:#fff;font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #about{background:#f4f7f5;border-radius:10px;padding:10px;margin:4px 0 8px;font-size:14px}#about h3{margin:0 0 4px;font-size:17px;color:var(--g)}#about .src{font-size:12px;color:var(--mut)}#about .src a{color:var(--mut)}
@@ -555,7 +556,15 @@ function offerResume(){
   };
 }
 savedReady.then(offerResume);
-if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{});
+/* 새 버전 알림: 앱을 다시 보거나 켤 때 서버의 화면 파일이 바뀌었으면 알려 줌. 기록 중에는 저절로 새로고침하지 않음 */
+let verBase=null,verShown=false;
+async function verHash(){const t=await (await fetch(location.pathname,{cache:'no-cache'})).text();let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;return h}
+async function checkVer(){if(verShown||!navigator.onLine)return;try{const h=await verHash();if(verBase===null){verBase=h;return}
+  if(h!==verBase){verShown=true;const b=document.createElement('div');b.id='newVer';
+    b.innerHTML=tracking()?'🔄 새 버전이 있어요. 기록을 [종료]한 뒤 앱을 다시 켜면 바뀌어요.':'🔄 새 버전이 있어요. <button>지금 바꾸기</button>';
+    const bt=b.querySelector('button');if(bt)bt.onclick=()=>location.reload();$('panel').prepend(b)}}catch(e){}}
+checkVer();document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkVer()});setInterval(checkVer,30*60000);
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
 }
 </script>
