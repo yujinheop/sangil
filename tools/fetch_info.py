@@ -18,12 +18,16 @@ def get(url):
             print('  위키백과 오류', e, flush=True); time.sleep(10)
     return None
 
-def summary(t):
-    js = get('https://ko.wikipedia.org/api/rest_v1/page/summary/' + urllib.parse.quote(t.replace(' ', '_')))
+def summary(t, m):
+    js = get('https://ko.wikipedia.org/api/rest_v1/page/summary/' + urllib.parse.quote(t.replace(' ', '_'), safe=''))
     time.sleep(2)
     if not js or js.get('type') != 'standard': return None
     ex = (js.get('extract') or '').strip()
-    if not ex or not re.search(REGION, ex): return None
+    title = js.get('title', t); name = re.split(r'[·(]', m['name'])[0]
+    if title != name and not title.startswith(name + ' ('): return None          # 예: '화악산로' 같은 다른 문서 거르기
+    towns = [w for w in re.split(r'[\s·]', m['sub']) if w not in ('서울', '경기')]
+    prov = '서울특별시' if m['sub'].startswith('서울') else '경기도'
+    if not ex or not (any(w in ex for w in towns) or (title == name and prov in ex)): return None   # 같은 이름 다른 지역 산 거르기
     return {'desc': ex[:600], 'title': js.get('title', t),
             'url': js.get('content_urls', {}).get('mobile', {}).get('page') or 'https://ko.wikipedia.org/wiki/' + urllib.parse.quote(t)}
 
@@ -36,18 +40,18 @@ def search(name, sub):
 ms = json.load(open('tools/mountains.json', encoding='utf-8'))
 out = json.load(open('trails/info.json', encoding='utf-8')) if os.path.exists('trails/info.json') and '--all' not in sys.argv else {}
 for m in ms:
-    if m['id'] in out: continue
+    if m['id'] in out and '--check' not in sys.argv: continue
     name = re.split(r'[·(]', m['name'])[0]
     titles = m.get('wiki') or [name]
     if isinstance(titles, str): titles = [titles]
     got = None
     for t in titles:
-        got = summary(t)
+        got = summary(t, m)
         if got: break
     if not got:
         for t in search(name, m['sub']):
             if t in titles: continue
-            got = summary(t)
+            got = summary(t, m)
             if got: break
     if got: out[m['id']] = got; print(m['name'], 'OK', got['title'])
     else: print(m['name'], '못 찾음')
