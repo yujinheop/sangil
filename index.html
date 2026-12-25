@@ -24,8 +24,11 @@ button:disabled{opacity:.45}
 .row button{flex:1}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}
 .stat{background:var(--g2);border-radius:10px;padding:8px}
-.stat b{display:block;font-size:20px;color:var(--g)}
-.stat span{font-size:12px;color:var(--mut)}
+.stat b{display:block;font-size:20px;color:var(--g);white-space:nowrap;overflow:hidden}
+.stat span{font-size:12px;color:var(--mut);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stats.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+#where{background:#fff3ea;border-radius:10px;padding:8px 10px;font-size:15px;line-height:1.5;margin:4px 0}#where b{color:#a4480f}
+#app.trk #panel{max-height:62%}
 .big b{font-size:26px}
 .warn{background:#fdecea;color:#a3221b;border:2px solid #d93025;border-radius:10px;padding:8px 10px;font-weight:700;margin:6px 0}
 #pocketOv{position:fixed;inset:0;z-index:5000;background:#000;color:#555;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;touch-action:none;user-select:none;-webkit-user-select:none}#pocketOv[hidden]{display:none}#pkInfo{font-size:22px;color:#666;text-align:center}#pkWarn{font-size:20px;color:#d93025;font-weight:700;text-align:center}#pkHint{font-size:14px;color:#444}
@@ -60,7 +63,8 @@ button:disabled{opacity:.45}
 <div class="row"><button class="pri" id="start" disabled>출발</button></div>
 </div>
 <div id="track" hidden>
-<div class="stats">
+<div id="where"><div>📍 <b>현위치</b> <span id="wNow">위치 찾는 중…</span></div><div>🏁 <b>목적지</b> <span id="wDest">-</span></div></div>
+<div class="stats" id="stats">
 <div class="stat big"><b id="sT">0:00:00</b><span>경과 시간</span></div>
 <div class="stat big"><b id="sD">0.00</b><span>걸은 거리(km)</span></div>
 <div class="stat big"><b id="sR">-</b><span>남은 거리(km)</span></div>
@@ -194,7 +198,7 @@ async function loadMountain(lat,lon,pick){
 
 function build(js){
   nodes=new Map();adj=new Map();trailLayer.clearLayers();peakLayer.clearLayers();
-  const peaks=[];heads=[];
+  const peaks=[];heads=[];peakPts=peaks;
   for(const e of js.elements){if(e.type==='way'&&e.geometry)e.nodes.forEach((n,k)=>{const g=e.geometry[k];if(g)nodes.set(n,[g.lat,g.lon])})}
   for(const e of js.elements)if(e.type==='node'){nodes.set(e.id,[e.lat,e.lon]);if(e.tags&&e.tags.natural==='peak')peaks.push(e);else if(e.tags&&e.tags.name)heads.push({pt:[e.lat,e.lon],name:headName(e.tags)})}
   const link=(a,b)=>{const w=dist(nodes.get(a),nodes.get(b));(adj.get(a)||adj.set(a,[]).get(a)).push([b,w]);(adj.get(b)||adj.set(b,[]).get(b)).push([a,w])};
@@ -333,7 +337,34 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 
 const KEY='sangil-track';
 function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,joined,est,mtId,spd,moveSec,climb,splits,nextKm,lastSplitAt,lastSplitClimb,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
+/* 현위치·목적지를 글로: 가까운 봉우리·출발지 이름(인터넷 없어도 됨) + 동네·길 이름(1분에 한 번까지만 OpenStreetMap 주소 찾기) */
+let peakPts=[],geoAt=0,geoPt=null,geoName='',geoBusy=false;
+const DIRS=['북','북동','동','남동','남','남서','서','북서'];
+function bearing(a,b){const y=Math.sin(rad(b[1]-a[1]))*Math.cos(rad(b[0])),x=Math.cos(rad(a[0]))*Math.sin(rad(b[0]))-Math.sin(rad(a[0]))*Math.cos(rad(b[0]))*Math.cos(rad(b[1]-a[1]));return DIRS[Math.round(((Math.atan2(y,x)*180/Math.PI)+360)%360/45)%8]}
+const fmtD=d=>d>=1000?(d/1000).toFixed(1)+'km':Math.round(d)+'m';
+function landmark(pt){let best=null,bd=1e12;
+  for(const p of peakPts){if(!p.tags||!p.tags.name)continue;const d=dist(pt,[p.lat,p.lon]);if(d<bd){bd=d;best=p.tags.name}}
+  for(const h of heads){const d=dist(pt,h.pt);if(d<bd){bd=d;best=h.name}}
+  return best?{name:best,d:bd}:null}
+async function reverseGeo(pt){
+  if(geoBusy||!navigator.onLine)return;if(geoPt&&dist(geoPt,pt)<150&&Date.now()-geoAt<600000)return;if(Date.now()-geoAt<60000)return;
+  geoBusy=true;geoAt=Date.now();
+  try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=ko&lat=${pt[0].toFixed(5)}&lon=${pt[1].toFixed(5)}`);
+    const a=(await r.json()).address||{};
+    geoName=[a.borough||a.city_district||a.county||'',a.suburb||a.quarter||a.village||a.neighbourhood||'',a.road||''].filter(Boolean).join(' ');geoPt=pt}catch(e){}
+  geoBusy=false;showWhere(pt);
+}
+function showWhere(pt){
+  if(!pt)return;const lm=landmark(pt);let t='';
+  if(lm&&lm.d<200)t=`${lm.name} 근처`;
+  if(geoName&&geoPt&&dist(geoPt,pt)<500)t=t?`${t} · ${geoName}`:`${geoName} 근처`;
+  if(!t&&lm&&lm.d<3000)t=`${lm.name}에서 ${fmtD(lm.d)}`;
+  if(!t)t=`위도 ${pt[0].toFixed(4)}, 경도 ${pt[1].toFixed(4)}`;
+  $('wNow').textContent=t;
+  if(dest){const d=dist(pt,dest.pt);$('wDest').textContent=`${dest.name} · ${bearing(pt,dest.pt)}쪽 ${fmtD(d)}`}
+}
 function beginTracking(){
+  $('app').classList.add('trk');if(dest)$('wDest').textContent=dest.name;
   $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;
   trackLine=L.polyline(trackPts,{color:'#2563eb',weight:5}).addTo(map);
   startWatch();
@@ -425,6 +456,7 @@ function onPos(p){
   if(!me)me=L.circleMarker(pt,{radius:10,color:'#fff',weight:3,fillColor:'#2563eb',fillOpacity:1}).addTo(map);else me.setLatLng(pt);
   if(p.coords.altitude!=null)$('sA').textContent=Math.round(p.coords.altitude);
   if(acc<=40)onAlt(p.coords);
+  if(acc<=100){showWhere(pt);reverseGeo(pt)}
   if(acc>40)return;
   const r=route.length>1?onRoute(pt):null;
   if(r)checkOff(r.d);
@@ -444,10 +476,12 @@ function remain(o){
   $('sE').textContent=eta.getHours().toString().padStart(2,'0')+':'+eta.getMinutes().toString().padStart(2,'0');
   if(r<50)msg('목적지에 도착했어요! 수고하셨어요.');
 }
+function fitStats(){const st=$('stats');if(st.classList.contains('two'))return;
+  if([...st.querySelectorAll('.stat b')].some(b=>b.scrollWidth>b.clientWidth+1))st.classList.add('two')}   // 휴대폰 글씨가 크면 2칸으로
 function tick(){
   const ms=(pauseAt||Date.now())-t0-paused,s=Math.floor(ms/1000);
   $('sT').textContent=`${Math.floor(s/3600)}:${String(Math.floor(s/60)%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
-  $('sD').textContent=(walked/1000).toFixed(2);
+  $('sD').textContent=(walked/1000).toFixed(2);fitStats();
   $('sC').textContent=kcal();
   $('sU').textContent=Math.round(climb);
   const mv=Math.floor(moveSec/60),rs=Math.max(0,Math.floor(s/60)-mv),f=m=>`${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`;
@@ -468,7 +502,7 @@ $('stop').onclick=()=>{
   if(!confirm('기록을 끝낼까요?\n끝내면 이어서 기록할 수 없어요.'))return;
   try{localStorage.removeItem(KEY)}catch(e){}
   $('offroute').hidden=true;
-  stopWatch();clearInterval(timer);tick();pocketOff();
+  stopWatch();clearInterval(timer);tick();pocketOff();$('app').classList.remove('trk');
   try{wake&&wake.release()}catch(e){}
   msg(`종료: ${$('sT').textContent} 동안 ${(walked/1000).toFixed(2)}km 걸었어요. 약 ${kcal()}kcal 소모.`);
   $('stop').disabled=true;$('pause').disabled=true;
