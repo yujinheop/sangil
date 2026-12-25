@@ -28,7 +28,8 @@ button:disabled{opacity:.45}
 .stat span{font-size:12px;color:var(--mut)}
 .big b{font-size:26px}
 .warn{background:#fdecea;color:#a3221b;border:2px solid #d93025;border-radius:10px;padding:8px 10px;font-weight:700;margin:6px 0}
-#offroute{position:fixed;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 64px);z-index:1000;background:#d93025;color:#fff;font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#offroute.info{background:#1f5f3f;font-size:16px}
+#offroute{position:fixed;left:56px;right:10px;top:calc(env(safe-area-inset-top) + 64px);z-index:1000;background:#d93025;color:#fff;font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #about{background:#f4f7f5;border-radius:10px;padding:10px;margin:4px 0 8px;font-size:14px}#about h3{margin:0 0 4px;font-size:17px;color:var(--g)}#about .src{font-size:12px;color:var(--mut)}#about .src a{color:var(--mut)}
 #saved{margin:4px 0 2px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#saved button{background:#e7f2ea;font-weight:700;text-align:left;line-height:1.25}#saved .t{grid-column:1/-1;font-size:13px;color:var(--mut)}
 .tag{display:inline-block;background:#fff3ea;color:#a4480f;border-radius:8px;padding:2px 8px;font-size:13px;margin:2px 4px 2px 0}
@@ -267,22 +268,38 @@ map.on('click',e=>{if(picking){picking=false;setStart([e.latlng.lat,e.latlng.lng
 
 /* tracking */
 let watch=null,t0=0,paused=0,pauseAt=0,walked=0,last=null,trackPts=[],trackLine=null,me=null,timer=null,wake=null;
-async function keepAwake(){try{if('wakeLock' in navigator){wake=await navigator.wakeLock.request('screen');$('wl').textContent='화면 꺼짐 방지 켜짐 · 기록 중에는 화면을 켜 두세요.'}else $('wl').textContent='화면이 꺼지면 기록이 멈춰요. 설정에서 자동 잠금을 "안 함"으로 하세요.'}catch(e){$('wl').textContent='화면이 꺼지면 기록이 멈춰요. 자동 잠금을 "안 함"으로 하세요.'}}
+/* 설치형 안드로이드 앱(산길 동행 앱)에서는 화면이 꺼져도 기록: 알림창에 '기록 중'이 뜨는 백그라운드 위치 */
+const NATIVE=!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform());
+const BG=NATIVE&&Capacitor.registerPlugin?Capacitor.registerPlugin('BackgroundGeolocation'):null;
+let bgId=null;
+function startWatch(){
+  if(BG){watch='bg';
+    BG.addWatcher({backgroundTitle:'산길 동행 기록 중',backgroundMessage:'화면이 꺼져도 위치를 기록하고 있어요',requestPermissions:true,stale:false,distanceFilter:3},
+      (l,err)=>{if(err){if(err.code==='NOT_AUTHORIZED'&&confirm('위치 권한이 필요해요. 설정을 열까요?'))BG.openSettings();else msg('위치 신호가 약해요…');return}
+        if(l)onPos({coords:{latitude:l.latitude,longitude:l.longitude,accuracy:l.accuracy,altitude:l.altitude,altitudeAccuracy:l.altitudeAccuracy}})})
+      .then(id=>{bgId=id;if(watch===null)BG.removeWatcher({id})});
+  }else watch=navigator.geolocation.watchPosition(onPos,e=>msg('위치 신호가 약해요…'),{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+}
+function stopWatch(){
+  if(BG){if(bgId)BG.removeWatcher({id:bgId});bgId=null}else if(watch!==null)navigator.geolocation.clearWatch(watch);
+  watch=null;
+}
+async function keepAwake(){if(NATIVE){$('wl').textContent='앱으로 기록 중 · 화면이 꺼져도 기록돼요(알림창에 표시). 배터리 설정에서 산길 동행을 "제한 없음"으로 해 두세요.';try{wake&&wake.release()}catch(e){};return}try{if('wakeLock' in navigator){wake=await navigator.wakeLock.request('screen');$('wl').innerHTML='화면 꺼짐 방지 켜짐 · 기록 중에는 화면을 켜 두세요.'+(/Android/i.test(navigator.userAgent)?' <a href="https://github.com/yujinheop/sangil/releases/latest/download/sangil.apk">화면이 꺼져도 기록되는 안드로이드 앱 받기</a>':'')}else $('wl').textContent='화면이 꺼지면 기록이 멈춰요. 설정에서 자동 잠금을 "안 함"으로 하세요.'}catch(e){$('wl').textContent='화면이 꺼지면 기록이 멈춰요. 자동 잠금을 "안 함"으로 하세요.'}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&watch!==null&&!pauseAt)keepAwake()});
 
 const KEY='sangil-track';
-function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,moveSec,climb,splits,nextKm,lastSplitAt,lastSplitClimb,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,joined,moveSec,climb,splits,nextKm,lastSplitAt,lastSplitClimb,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
 function beginTracking(){
   $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;
   trackLine=L.polyline(trackPts,{color:'#2563eb',weight:5}).addTo(map);
-  watch=navigator.geolocation.watchPosition(onPos,e=>msg('위치 신호가 약해요…'),{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+  startWatch();
   timer=setInterval(tick,1000);keepAwake();unlockSound();
   $('pause').textContent=pauseAt?'다시 시작':'일시정지';
   msg(pauseAt?'일시정지 상태예요.':'기록 중이에요.'+(straight?' (직선 경로라 길 벗어남 경고는 꺼져 있어요)':''));
 }
 $('start').onclick=()=>{
   if(straight&&!confirm('이 경로는 실제 등산로가 아닌 직선입니다.\n선을 그대로 따라가면 위험할 수 있어요.\n\n그래도 출발할까요?'))return;
-  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;moveSec=0;lastFixAt=0;climb=0;altRef=null;splits=[];nextKm=1000;lastSplitAt=0;lastSplitClimb=0;sunWarned=false;
+  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;joined=false;moveSec=0;lastFixAt=0;climb=0;altRef=null;splits=[];nextKm=1000;lastSplitAt=0;lastSplitClimb=0;sunWarned=false;
   beginTracking();save();
 };
 /* 길 벗어남 경고: 경로 선분까지 거리가 10m 넘는 상태가 연속 3번이면 경고 */
@@ -331,8 +348,13 @@ function onRoute(pt){
   const seg=dist(route[best.i-1]||route[0],route[best.i]||route[0]);
   best.rest=seg*(1-best.f)+lenOf(route.slice(best.i));return best;
 }
+let joined=false;   // 경로(등산로)에 한 번이라도 들어섰는지. 들어서기 전에는 경고 대신 남은 거리 안내
 function checkOff(d){
   if(straight||route.length<2)return;
+  if(!joined){
+    if(d<=30){joined=true;$('offroute').hidden=true;$('offroute').classList.remove('info');msg('경로에 들어섰어요. 이제부터 10m 벗어나면 알려 드려요.');save();return}
+    $('offroute').classList.add('info');$('offroute').hidden=false;
+    $('offroute').textContent=`🚶 경로 시작까지 ${d>=1000?(d/1000).toFixed(1)+'km':Math.round(d)+'m'}`;return}
   off=d>OFF_M?off+1:0;
   const was=offOn;offOn=off>=OFF_N;
   $('offroute').hidden=!offOn;
@@ -387,7 +409,7 @@ $('stop').onclick=()=>{
   if(!confirm('기록을 끝낼까요?\n끝내면 이어서 기록할 수 없어요.'))return;
   try{localStorage.removeItem(KEY)}catch(e){}
   $('offroute').hidden=true;
-  if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;clearInterval(timer);tick();
+  stopWatch();clearInterval(timer);tick();
   try{wake&&wake.release()}catch(e){}
   msg(`종료: ${$('sT').textContent} 동안 ${(walked/1000).toFixed(2)}km 걸었어요. 약 ${kcal()}kcal 소모.`);
   $('stop').disabled=true;$('pause').disabled=true;
@@ -407,7 +429,7 @@ function offerResume(){
   $('results').innerHTML=`<div class="warn" style="background:#fff3ea;color:#7a3a0c;border-color:#e8742b">끝나지 않은 기록이 있어요<br><span style="font-weight:400">${esc(st.dest?st.dest.name:'')} · ${(st.walked/1000).toFixed(2)}km · ${ago}분 전 저장</span></div><div class="row"><button class="pri" id="resYes">이어서 기록</button><button id="resNo">버리고 새로 시작</button></div>`;
   $('resNo').onclick=()=>{if(!confirm('저장된 기록을 지울까요?'))return;try{localStorage.removeItem(KEY)}catch(e){}$('results').innerHTML='';msg('산 이름을 검색하세요.');showSaved()};
   $('resYes').onclick=()=>{
-    ({t0,paused,pauseAt,walked}=st);moveSec=st.moveSec||0;lastFixAt=0;climb=st.climb||0;altRef=null;splits=st.splits||[];nextKm=st.nextKm||1000;lastSplitAt=st.lastSplitAt||0;lastSplitClimb=st.lastSplitClimb||0;trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;last=null;off=0;
+    ({t0,paused,pauseAt,walked}=st);moveSec=st.moveSec||0;lastFixAt=0;climb=st.climb||0;altRef=null;splits=st.splits||[];nextKm=st.nextKm||1000;lastSplitAt=st.lastSplitAt||0;lastSplitClimb=st.lastSplitClimb||0;trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;last=null;off=0;joined=st.joined!==false;
     if(route.length)routeLine=L.polyline(route,{color:straight?'#d93025':'#e8742b',weight:straight?4:6,opacity:.9,dashArray:straight?'4 8':null}).addTo(map);
     if(dest)destMk=L.circleMarker(dest.pt,{radius:12,color:'#c0392b',weight:3,fill:false}).bindTooltip(dest.name,{permanent:true,direction:'top'}).addTo(map);
     beginTracking();tick();checkSplit();
