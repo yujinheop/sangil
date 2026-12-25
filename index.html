@@ -64,6 +64,12 @@ button:disabled{opacity:.45}
 <div class="stat"><b id="sE">-</b><span>예상 도착</span></div>
 <div class="stat"><b id="sA">-</b><span>고도(m)</span></div>
 <div class="stat"><b id="sS">-</b><span>평균 속도(km/h)</span></div>
+<div class="stat"><b id="sU">0</b><span>오른 높이(m)</span></div>
+<div class="stat"><b id="sM" style="font-size:17px">0:00</b><span>움직인 / 쉰 시간</span></div>
+<div class="stat"><b id="sP">0</b><span>걸음 수(대략)</span></div>
+<div class="stat"><b id="sH">-</b><span>정상까지 높이(m)</span></div>
+<div class="stat"><b id="sN">-</b><span>일몰</span></div>
+<div class="stat"><b id="sW">0.0</b><span>물 권장(L, 대략)</span></div>
 <div class="stat" style="grid-column:1/-1;display:flex;align-items:center;gap:10px"><div style="flex:1"><b id="sC">0</b><span>소모 칼로리(kcal, 대략)</span></div><button id="wt" style="min-height:36px;padding:6px 10px;font-size:13px">몸무게 65kg</button></div>
 </div>
 <div class="row">
@@ -71,6 +77,7 @@ button:disabled{opacity:.45}
 <button id="center">내 위치로</button>
 <button id="stop">종료</button>
 </div>
+<div id="splits" style="font-size:14px;margin:6px 0"></div>
 <div id="wl" style="font-size:13px;color:var(--mut)"></div>
 </div>
 </div>
@@ -187,7 +194,7 @@ function build(js){
 map.on('contextmenu',e=>{if(tracking()){msg('기록 중에는 목적지를 바꿀 수 없어요.');return}setDest({lat:e.latlng.lat,lon:e.latlng.lng,tags:{}},'선택한 지점')});
 
 function setDest(p,nm){if(tracking()){msg('기록 중에는 목적지를 바꿀 수 없어요.');return}
-  dest={pt:[p.lat,p.lon],name:nm};if(destMk)map.removeLayer(destMk);
+  dest={pt:[p.lat,p.lon],name:nm,ele:p.tags&&p.tags.ele?Math.round(parseFloat(p.tags.ele)):null};if(destMk)map.removeLayer(destMk);
   destMk=L.circleMarker(dest.pt,{radius:12,color:'#c0392b',weight:3,fill:false}).addTo(map);updatePlan();courses()}
 
 function nearest(pt){let best=null,bd=1e12;if(!adj.size)return [null,1e12];for(const [id] of adj){const d=dist(pt,nodes.get(id));if(d<bd){bd=d;best=id}}return [best,bd]}
@@ -215,6 +222,8 @@ function updatePlan(){
       map.fitBounds(routeLine.getBounds(),{padding:[30,30]});
       const len=lenOf(route);
       html+=`<br>경로 <b>${(len/1000).toFixed(2)}km</b> · 예상 <b>${fmtMin(len/1000/2.5*60)}</b> <span style="font-size:13px;color:var(--mut)">(평균 시속 2.5km 기준, 참고용)</span>`;
+      const ss=sunset(startPt[0],startPt[1]);if(ss){const back=new Date(Date.now()+len/1000/2.5*3.6e6*1.8);   // 올라갔다 내려오는 시간 대략(내려오기는 0.8배)
+        html+=Date.now()>ss?`<div class="warn">⚠ 오늘 일몰(${hm(ss)})이 지났어요. 어두운 산길은 위험해요.</div>`:ss-back<3.6e6?`<div class="warn">⚠ 일몰 ${hm(ss)} · 지금 출발하면 왕복 예상 ${hm(back)} 도착이라 해 지기 전 하산이 빠듯해요.</div>`:`<br><span style="font-size:13px;color:var(--mut)">일몰 ${hm(ss)} · 왕복 예상 ${hm(back)} 하산</span>`}
     }else{
       route=[startPt,dest.pt];straight=true;
       routeLine=L.polyline(route,{color:'#d93025',weight:4,dashArray:'4 8'}).addTo(map);
@@ -255,7 +264,7 @@ async function keepAwake(){try{if('wakeLock' in navigator){wake=await navigator.
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&watch!==null&&!pauseAt)keepAwake()});
 
 const KEY='sangil-track';
-function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,moveSec,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,moveSec,climb,splits,nextKm,lastSplitAt,lastSplitClimb,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
 function beginTracking(){
   $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;
   trackLine=L.polyline(trackPts,{color:'#2563eb',weight:5}).addTo(map);
@@ -266,7 +275,7 @@ function beginTracking(){
 }
 $('start').onclick=()=>{
   if(straight&&!confirm('이 경로는 실제 등산로가 아닌 직선입니다.\n선을 그대로 따라가면 위험할 수 있어요.\n\n그래도 출발할까요?'))return;
-  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;moveSec=0;lastFixAt=0;
+  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;moveSec=0;lastFixAt=0;climb=0;altRef=null;splits=[];nextKm=1000;lastSplitAt=0;lastSplitClimb=0;sunWarned=false;
   beginTracking();save();
 };
 /* 길 벗어남 경고: 경로 선분까지 거리가 10m 넘는 상태가 연속 3번이면 경고 */
@@ -276,6 +285,30 @@ const getW=()=>+(localStorage.getItem('sangil-weight')||65);
 const kcal=()=>Math.round(getW()*6.0*moveSec/3600);
 $('wt').onclick=()=>{const v=prompt('몸무게(kg)를 입력하세요. 칼로리 계산에만 쓰고 휴대폰에만 저장돼요.',getW());if(v&&+v>20&&+v<200){localStorage.setItem('sangil-weight',Math.round(+v));$('wt').textContent=`몸무게 ${Math.round(+v)}kg`;tick()}};
 $('wt').textContent=`몸무게 ${getW()}kg`;
+/* 누적 오르막: GPS 고도는 흔들리므로 5m 넘게 바뀔 때만 반영 */
+let climb=0,altRef=null,altNow=null,splits=[],nextKm=1000,lastSplitAt=0,lastSplitClimb=0,sunWarned=false;
+function onAlt(c){
+  if(c.altitude==null)return;altNow=c.altitude;
+  if(c.altitudeAccuracy!=null&&c.altitudeAccuracy>25)return;
+  if(altRef==null){altRef=altNow;return}
+  const d=altNow-altRef;if(Math.abs(d)>=5){if(d>0)climb+=d;altRef=altNow}
+}
+/* 1km 구간 기록 */
+function checkSplit(){
+  while(walked>=nextKm){const now=Date.now()-t0-paused,min=(now-lastSplitAt)/60000;
+    splits.push({km:nextKm/1000,min,up:Math.round(climb-lastSplitClimb)});lastSplitAt=now;lastSplitClimb=climb;nextKm+=1000}
+  $('splits').innerHTML=splits.length?'<div style="color:var(--mut);font-size:13px">1km 구간 기록</div>'+splits.slice(-10).map(x=>`${x.km}km: <b>${Math.round(x.min)}분</b>${x.up>=10?` · 오르막 +${x.up}m`:''}`).join('<br>'):'';
+}
+/* 일몰 시각(NOAA 간이식) */
+function sunset(lat,lon,d=new Date()){
+  const n=Math.ceil((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(2000,0,1,12))/864e5)+0.0008;
+  const J=n-lon/360,M=(357.5291+0.98560028*J)%360,Mr=rad(M);
+  const C=1.9148*Math.sin(Mr)+0.02*Math.sin(2*Mr)+0.0003*Math.sin(3*Mr),lam=rad((M+C+180+102.9372)%360);
+  const Jt=2451545+J+0.0053*Math.sin(Mr)-0.0069*Math.sin(2*lam),dec=Math.asin(Math.sin(lam)*Math.sin(rad(23.44)));
+  const cw=(Math.sin(rad(-0.833))-Math.sin(rad(lat))*Math.sin(dec))/(Math.cos(rad(lat))*Math.cos(dec));if(cw<-1||cw>1)return null;
+  return new Date((Jt+Math.acos(cw)/(2*Math.PI)-2440587.5)*864e5);
+}
+const hm=t=>t.getHours().toString().padStart(2,'0')+':'+t.getMinutes().toString().padStart(2,'0');
 const OFF_M=10,OFF_N=3;let off=0,offOn=false,actx=null,lastBeep=0;
 function unlockSound(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}}
 function beep(){if(!actx)return;try{const t=actx.currentTime;[0,.35].forEach(d=>{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.4,t+d);g.gain.exponentialRampToValueAtTime(.001,t+d+.3);o.start(t+d);o.stop(t+d+.3)})}catch(e){}}
@@ -305,13 +338,14 @@ function onPos(p){
   const pt=[p.coords.latitude,p.coords.longitude],acc=p.coords.accuracy||99;
   if(!me)me=L.circleMarker(pt,{radius:10,color:'#fff',weight:3,fillColor:'#2563eb',fillOpacity:1}).addTo(map);else me.setLatLng(pt);
   if(p.coords.altitude!=null)$('sA').textContent=Math.round(p.coords.altitude);
+  if(acc<=40)onAlt(p.coords);
   if(acc>40)return;
   const r=route.length>1?onRoute(pt):null;
   if(r)checkOff(r.d);
   if(last){const d=dist(last,pt);if(d<4)return;walked+=d;if(lastFixAt)moveSec+=Math.min((Date.now()-lastFixAt)/1000,30)}
   lastFixAt=Date.now();
   last=pt;trackPts.push(pt);trackLine.addLatLng(pt);
-  save();
+  checkSplit();save();
   if(r)remain(r);
 }
 function remain(o){
@@ -327,6 +361,16 @@ function tick(){
   $('sT').textContent=`${Math.floor(s/3600)}:${String(Math.floor(s/60)%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
   $('sD').textContent=(walked/1000).toFixed(2);
   $('sC').textContent=kcal();
+  $('sU').textContent=Math.round(climb);
+  const mv=Math.floor(moveSec/60),rs=Math.max(0,Math.floor(s/60)-mv),f=m=>`${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`;
+  $("sM").textContent=`${f(mv)}/${f(rs)}`;
+  $('sP').textContent=Math.round(walked/0.65).toLocaleString();
+  $('sH').textContent=dest&&dest.ele!=null&&altNow!=null?Math.max(0,Math.round(dest.ele-altNow)):'-';
+  $('sW').textContent=(moveSec/3600*0.5).toFixed(1);
+  const pos=last||startPt;if(pos){const ss=sunset(pos[0],pos[1]);if(ss){$('sN').textContent=hm(ss);
+    const left=(ss-Date.now())/60000;
+    if(left<60&&!sunWarned){sunWarned=true;msg(left>0?`⚠ 해 지기까지 ${Math.round(left)}분 남았어요. 하산을 서두르세요.`:'⚠ 해가 졌어요. 랜턴을 켜고 조심히 내려오세요.');beep();try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e){}}
+    $('sN').style.color=left<60?'#d93025':''}}
   const h=ms/3.6e6;$('sS').textContent=h>0.01?(walked/1000/h).toFixed(1):'-';
 }
 $('pause').onclick=()=>{lastFixAt=0;last=null;if(pauseAt){paused+=Date.now()-pauseAt;pauseAt=0;$('pause').textContent='일시정지';msg('기록 중이에요.');keepAwake()}
@@ -356,10 +400,10 @@ function offerResume(){
   $('results').innerHTML=`<div class="warn" style="background:#fff3ea;color:#7a3a0c;border-color:#e8742b">끝나지 않은 기록이 있어요<br><span style="font-weight:400">${esc(st.dest?st.dest.name:'')} · ${(st.walked/1000).toFixed(2)}km · ${ago}분 전 저장</span></div><div class="row"><button class="pri" id="resYes">이어서 기록</button><button id="resNo">버리고 새로 시작</button></div>`;
   $('resNo').onclick=()=>{if(!confirm('저장된 기록을 지울까요?'))return;try{localStorage.removeItem(KEY)}catch(e){}$('results').innerHTML='';msg('산 이름을 검색하세요.');showSaved()};
   $('resYes').onclick=()=>{
-    ({t0,paused,pauseAt,walked}=st);moveSec=st.moveSec||0;lastFixAt=0;trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;last=null;off=0;
+    ({t0,paused,pauseAt,walked}=st);moveSec=st.moveSec||0;lastFixAt=0;climb=st.climb||0;altRef=null;splits=st.splits||[];nextKm=st.nextKm||1000;lastSplitAt=st.lastSplitAt||0;lastSplitClimb=st.lastSplitClimb||0;trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;last=null;off=0;
     if(route.length)routeLine=L.polyline(route,{color:straight?'#d93025':'#e8742b',weight:straight?4:6,opacity:.9,dashArray:straight?'4 8':null}).addTo(map);
     if(dest)destMk=L.circleMarker(dest.pt,{radius:12,color:'#c0392b',weight:3,fill:false}).bindTooltip(dest.name,{permanent:true,direction:'top'}).addTo(map);
-    beginTracking();tick();
+    beginTracking();tick();checkSplit();
     if(trackPts.length)map.setView(trackPts[trackPts.length-1],16);else if(routeLine)map.fitBounds(routeLine.getBounds());
     msg('이어서 기록해요. 앱이 꺼져 있던 동안 걸은 길은 기록되지 않았어요.');
   };
