@@ -10,18 +10,18 @@ def query(m):
             f'node["natural"="peak"]({bb});node["highway"="trailhead"]({bb});node["railway"="station"]({bb});'
             f'node["amenity"="place_of_worship"]["name"]({bb}););out geom qt;')
 
-def fetch(q):
-    for attempt in range(3):
+def fetch(q, rounds=2):
+    for attempt in range(rounds):
         for s in SERVERS:
             try:
                 req = urllib.request.Request(s, data=urllib.parse.urlencode({'data': q}).encode(),
                                              headers={'User-Agent': 'sangil-trails/1.0 (github.com/yujinheop/sangil)'})
-                js = json.load(urllib.request.urlopen(req, timeout=240))
+                js = json.load(urllib.request.urlopen(req, timeout=100))
                 if js.get('elements'): return js
             except Exception as e:
                 print('  실패', s, e, flush=True)
-            time.sleep(10)
-        time.sleep(60)
+            time.sleep(5)
+        time.sleep(30)
     raise SystemExit('모든 서버 실패')
 
 def convert(js, lat0):
@@ -80,7 +80,7 @@ def locate(m):
     name = m['name'].split('(')[0]; r = 0.07
     bb = f"{m['lat']-r},{m['lon']-r},{m['lat']+r},{m['lon']+r}"
     try:
-        js = fetch(f'[out:json][timeout:60];node["natural"="peak"]["name"="{name}"]({bb});out;')
+        js = fetch(f'[out:json][timeout:60];node["natural"="peak"]["name"="{name}"]({bb});out;', rounds=1)
     except SystemExit:
         return m['lat'], m['lon']
     best = None
@@ -92,18 +92,25 @@ def locate(m):
         return round(best[1], 4), round(best[2], 4)
     return m['lat'], m['lon']
 
+import os, subprocess
+def save_and_push(index):
+    json.dump(index, open('trails/index.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
+    sh = lambda c: subprocess.run(c, shell=True)
+    sh('git add trails && git commit -q -m "등산로 데이터 중간 저장" && git pull -q --rebase && git push -q')
+
 if __name__ == '__main__':
-    import os
     os.makedirs('trails', exist_ok=True)
     ms = json.load(open('tools/mountains.json', encoding='utf-8'))
     args = sys.argv[1:]; force = '--all' in args; only = {a for a in args if a != '--all'}
     old = {}
     if os.path.exists('trails/index.json'):
         old = {x['id']: x for x in json.load(open('trails/index.json', encoding='utf-8'))}
-    index = []; failed = []
+    index = []; failed = []; done = 0
     for m in ms:
         f = f"trails/{m['id']}.json"
-        todo = (force or not os.path.exists(f) or m['id'] not in old) and (not only or m['id'] in only)
+        if os.path.exists(f) and m['id'] not in old and not force:   # 앞선 작업이 받아 둔 파일(목록에만 없음)은 그대로 씀
+            old[m['id']] = {'lat': m['lat'], 'lon': m['lon']}
+        todo = (force or not os.path.exists(f)) and (not only or m['id'] in only)
         if todo:
             print(m['name'], flush=True)
             try:
@@ -114,11 +121,13 @@ if __name__ == '__main__':
                 json.dump(d, open(f, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
                 print(f"  길 {len(d['w'])}개, 점 {len(d['n'])}개, 봉우리 {len(d['p'])}곳, 출발지 {len(d['h'])}곳", flush=True)
                 old[m['id']] = {'lat': lat, 'lon': lon}
-                time.sleep(15)
+                done += 1
+                time.sleep(10)
             except SystemExit as e:
                 print('  건너뜀:', e, flush=True); failed.append(m['name'])
         if os.path.exists(f) and m['id'] in old:
             index.append({'id': m['id'], 'name': m['name'], 'sub': m['sub'], 'lat': old[m['id']]['lat'],
                           'lon': old[m['id']]['lon'], 'r': round(m['d'] * 111000 * 0.9), 'kb': round(os.path.getsize(f) / 1024)})
+        if todo and os.environ.get('CI') and done and done % 5 == 0: save_and_push(index)   # 5곳마다 중간 저장
     json.dump(index, open('trails/index.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
     print('완료', len(index), '곳', '실패:', failed)

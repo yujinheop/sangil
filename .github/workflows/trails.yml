@@ -20,8 +20,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}   # 앞선 작업이 올린 등산로까지 받아서 이미 있는 산은 건너뜀
-      - run: python3 tools/fetch_trails.py ${{ inputs.all && '--all' || '' }}
-        timeout-minutes: 300
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898237+github-actions[bot]@users.noreply.github.com"
+          python3 tools/fetch_trails.py ${{ inputs.all && '--all' || '' }}
+        timeout-minutes: 120
       - run: python3 tools/fetch_info.py
         if: always()
       - name: 바뀐 등산로 파일 올리기
