@@ -34,9 +34,10 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npx cap add android
+          npx --yes @capacitor/assets@3 generate --android --iconBackgroundColor '#1f5f3f'   # assets/ 의 산 아이콘
           npx cap sync android
           M=android/app/src/main/AndroidManifest.xml
-          for p in ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION FOREGROUND_SERVICE FOREGROUND_SERVICE_LOCATION POST_NOTIFICATIONS WAKE_LOCK; do
+          for p in ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION FOREGROUND_SERVICE FOREGROUND_SERVICE_LOCATION POST_NOTIFICATIONS; do
             grep -q "permission.$p\"" $M || sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$p\" />\n</manifest>#" $M
           done
           cat $M
@@ -45,9 +46,15 @@ jobs:
       - name: APK 만들기
         working-directory: android-app/android
         run: |
-          mkdir -p ~/.android && cp ../../keystore/sangil.keystore ~/.android/debug.keystore
-          chmod +x gradlew && ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk ../../sangil.apk
+          # 디버그용이 아닌 정식 배포용(release) APK: 디버그 APK는 Play 프로텍트가 더 강하게 막음
+          chmod +x gradlew && ./gradlew assembleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/keystore/sangil.keystore \
+            -Pandroid.injected.signing.store.password=android \
+            -Pandroid.injected.signing.key.alias=androiddebugkey \
+            -Pandroid.injected.signing.key.password=android
+          ls app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/app-release.apk ../../sangil.apk
+          grep -h "targetSdk\|compileSdk" variables.gradle || true
           ls -la ../../sangil.apk
       - uses: actions/upload-artifact@v4
         with: { name: sangil-apk, path: sangil.apk }
