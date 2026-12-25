@@ -11,8 +11,11 @@
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 html,body{margin:0;height:100%;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;color:var(--ink);background:var(--bg)}
 #app{display:flex;flex-direction:column;height:100%;height:100dvh}
-header{background:var(--g);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;display:flex;gap:8px}
-header input{flex:1;font-size:16px;padding:10px 12px;border:0;border-radius:10px}
+header{background:var(--g);color:#fff;padding:calc(env(safe-area-inset-top) + 8px) 12px 10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header .lab{width:100%;font-size:14px;font-weight:700;opacity:.9}
+header input{flex:1;font-size:16px;padding:10px 12px;border:3px solid transparent;border-radius:10px}
+#startBar,#startOpts{width:100%;display:flex;gap:8px}#startBar[hidden],#startOpts[hidden]{display:none}#startTop{flex:1;background:#fff;color:var(--ink);text-align:left;line-height:1.3}#startTop b{color:var(--g)}#startTop small{color:var(--mut);font-size:12px}#startOpts button{flex:1;background:#e7f2ea}#start{padding:10px 18px;font-size:17px}
+header input.set{border-color:var(--ac);font-weight:700;color:#a4480f;background:#fff8f2}
 button{font:inherit;font-size:15px;border:0;border-radius:10px;padding:10px 14px;background:var(--g2);color:var(--g);min-height:44px;cursor:pointer}
 button.pri{background:var(--ac);color:#fff;font-weight:700}
 button.dark{background:#fff;color:var(--g);font-weight:700}
@@ -34,7 +37,7 @@ button:disabled{opacity:.45}
 .warn{background:#fdecea;color:#a3221b;border:2px solid #d93025;border-radius:10px;padding:8px 10px;font-weight:700;margin:6px 0}
 #pocketOv{position:fixed;inset:0;z-index:5000;background:#000;color:#555;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;touch-action:none;user-select:none;-webkit-user-select:none}#pocketOv[hidden]{display:none}#pkInfo{font-size:22px;color:#666;text-align:center}#pkWarn{font-size:20px;color:#d93025;font-weight:700;text-align:center}#pkHint{font-size:14px;color:#444}
 #offroute.info{background:#1f5f3f;font-size:16px}
-#offroute{position:fixed;left:56px;right:10px;top:calc(env(safe-area-inset-top) + 64px);z-index:1000;background:#d93025;color:#fff;font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#offroute{position:fixed;left:56px;right:10px;top:calc(env(safe-area-inset-top) + 104px);z-index:1000;background:#d93025;color:#fff;font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #about{background:#f4f7f5;border-radius:10px;padding:10px;margin:4px 0 8px;font-size:14px}#about h3{margin:0 0 4px;font-size:17px;color:var(--g)}#about .src{font-size:12px;color:var(--mut)}#about .src a{color:var(--mut)}
 #saved{margin:4px 0 2px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#saved button{background:#e7f2ea;font-weight:700;text-align:left;line-height:1.25}#saved .t{grid-column:1/-1;font-size:13px;color:var(--mut)}
 .tag{display:inline-block;background:#fff3ea;color:#a4480f;border-radius:8px;padding:2px 8px;font-size:13px;margin:2px 4px 2px 0}
@@ -43,25 +46,23 @@ button:disabled{opacity:.45}
 <body>
 <div id="app">
 <header>
-<input id="q" placeholder="산·장소 검색 (예: 청계산, 서울숲)" enterkeyhint="search">
+<div class="lab">🏁 목적지</div>
+<input id="q" placeholder="어디로 갈까요? (예: 청계산, 서울숲)" enterkeyhint="search">
 <button class="dark" id="go">검색</button>
+<div id="startBar" hidden><button id="startTop">📍 <b>출발지:</b> <span id="startTxt">정하는 중…</span> <small>(누르면 변경)</small></button><button class="pri" id="start" disabled>출발</button></div>
+<div id="startOpts" hidden><button id="useGps">📍 현재 위치</button><button id="pickMap">🗺 지도에서 선택</button></div>
 </header>
 <div id="map"></div>
 <div id="panel">
 <div id="pocketOv" hidden><div id="pkInfo"></div><div id="pkWarn"></div><div id="pkHint">화면을 2초 동안 누르고 있으면 풀려요</div></div>
 <div id="offroute" hidden>⚠ 경로에서 벗어났어요</div>
-<div id="msg">산이나 장소를 검색하세요.</div>
+<div id="msg">맨 위 칸에 목적지(산·장소)를 넣고 검색하세요.</div>
 <div id="saved"></div>
 <div id="results"></div>
 <div id="about" hidden></div>
 <div id="plan" hidden>
 <div id="info"></div>
-<div class="row">
-<button id="useGps">출발지: 현재 위치</button>
-<button id="pickMap">출발지: 지도에서 선택</button>
-</div>
 <div id="courses"></div>
-<div class="row"><button class="pri" id="start" disabled>출발</button></div>
 </div>
 <div id="track" hidden>
 <div id="where"><div>📍 <b>현위치</b> <span id="wNow">위치 찾는 중…</span></div><div>🏁 <b>목적지</b> <span id="wDest">-</span></div></div>
@@ -169,12 +170,12 @@ function placeDest(x){
   nodes=new Map();adj=new Map();trailLayer.clearLayers();peakLayer.clearLayers();heads=[];$('courses').innerHTML='';
   map.setView([+x.lat,+x.lon],15);$('plan').hidden=false;
   setDest({lat:+x.lat,lon:+x.lon,tags:{}},(x.name||x.display_name.split(',')[0]).trim());
-  msg('목적지를 정했어요. 출발지를 고르면 걷기 경로를 찾아요.');
+  msg('목적지를 정했어요. 출발지(맨 위)를 확인하고 [출발]을 누르세요.');
 }
 async function loadMountain(lat,lon,pick){
   if(tracking()){msg('기록 중에는 다른 산을 불러올 수 없어요. 먼저 [종료]하세요.');return}
   $('results').innerHTML='';
-  dest=null;startPt=null;if(startMk){map.removeLayer(startMk);startMk=null}if(destMk){map.removeLayer(destMk);destMk=null}
+  dest=null;startPt=null;showDestTop();if(startMk){map.removeLayer(startMk);startMk=null}if(destMk){map.removeLayer(destMk);destMk=null}
   updatePlan();$('courses').innerHTML='';$('about').hidden=true;mtId=null;$('saved').innerHTML='';
   map.setView([lat,lon],14);
   const sv=pick||savedNear(lat,lon);
@@ -224,7 +225,15 @@ map.on('contextmenu',e=>{if(tracking()){msg('기록 중에는 목적지를 바�
 
 function setDest(p,nm){if(tracking()){msg('기록 중에는 목적지를 바꿀 수 없어요.');return}
   dest={pt:[p.lat,p.lon],name:nm,ele:p.tags&&p.tags.ele?Math.round(parseFloat(p.tags.ele)):null};if(destMk)map.removeLayer(destMk);
-  destMk=L.circleMarker(dest.pt,{radius:12,color:'#c0392b',weight:3,fill:false}).addTo(map);updatePlan();courses()}
+  destMk=L.circleMarker(dest.pt,{radius:12,color:'#c0392b',weight:3,fill:false}).addTo(map);showDestTop();updatePlan();courses()}
+function showDestTop(){const q=$('q'),t=tracking();if(dest){q.value=dest.name+(dest.ele?` (${dest.ele}m)`:'');q.classList.add('set')}else q.classList.remove('set');
+  q.readOnly=t;$('go').hidden=t;$('startBar').hidden=t||!dest;if(t||!dest)$('startOpts').hidden=true;   // 기록 중에는 목적지 칸 잠금
+  if(dest&&!t&&!startPt&&!startBusy)$('useGps').onclick()}   // 출발지는 처음엔 현재 위치로
+let startBusy=false;
+$('startTop').onclick=()=>{$('startOpts').hidden=!$('startOpts').hidden};   // 기록 중에는 목적지 칸 잠금
+$('q').addEventListener('focus',()=>{if($('q').classList.contains('set')){$('q').select()}});
+$('q').addEventListener('input',()=>$('q').classList.remove('set'));
+
 
 function nearest(pt){let best=null,bd=1e12;if(!adj.size)return [null,1e12];for(const [id] of adj){const d=dist(pt,nodes.get(id));if(d<bd){bd=d;best=id}}return [best,bd]}
 
@@ -291,16 +300,16 @@ let courseList=[];
 const lenOf=a=>a.reduce((s,p,i)=>i?s+dist(a[i-1],p):0,0);
 const fmtMin=m=>m>=60?`${Math.floor(m/60)}시간 ${Math.round(m%60)}분`:`${Math.round(m)}분`;
 
-function setStart(pt){startPt=pt;if(startMk)map.removeLayer(startMk);
+function setStart(pt,label){startPt=pt;$('startTxt').textContent=label||'지도에서 고른 곳';$('startOpts').hidden=true;if(startMk)map.removeLayer(startMk);
   startMk=L.circleMarker(pt,{radius:9,color:'#fff',weight:2,fillColor:'#1f5f3f',fillOpacity:1}).bindTooltip('출발지').addTo(map);updatePlan()}
 
 $('useGps').onclick=()=>{
   if(!navigator.geolocation){msg('이 기기에서는 위치를 쓸 수 없어요.');return}
-  msg('현재 위치를 찾는 중…');
-  navigator.geolocation.getCurrentPosition(p=>{setStart([p.coords.latitude,p.coords.longitude]);msg('출발지를 현재 위치로 정했어요.')},
-    e=>msg('위치를 가져오지 못했어요. 설정에서 사파리(브라우저) 위치 권한을 허용하세요.'),{enableHighAccuracy:true,timeout:15000});
+  msg('현재 위치를 찾는 중…');startBusy=true;$('startTxt').textContent='현재 위치 찾는 중…';
+  navigator.geolocation.getCurrentPosition(p=>{startBusy=false;setStart([p.coords.latitude,p.coords.longitude],'현재 위치');msg('출발지를 현재 위치로 정했어요.')},
+    e=>{startBusy=false;$('startTxt').textContent='못 정함';msg('위치를 가져오지 못했어요. 설정에서 사파리(브라우저) 위치 권한을 허용하거나, 출발지를 눌러 지도에서 고르세요.')},{enableHighAccuracy:true,timeout:15000});
 };
-$('pickMap').onclick=()=>{picking=true;msg('지도에서 출발 지점을 누르세요.')};
+$('pickMap').onclick=()=>{picking=true;$('startOpts').hidden=true;$('startTxt').textContent='지도를 누르세요';msg('지도에서 출발 지점을 누르세요.')};
 map.on('click',e=>{if(picking){picking=false;setStart([e.latlng.lat,e.latlng.lng]);msg('출발지를 정했어요.')}});
 
 /* tracking */
@@ -369,7 +378,7 @@ function beginTracking(){
   $('app').classList.add('trk');if(dest)$('wDest').textContent=dest.name;
   $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;
   trackLine=L.polyline(trackPts,{color:'#2563eb',weight:5}).addTo(map);
-  startWatch();
+  startWatch();showDestTop();
   timer=setInterval(tick,1000);keepAwake();unlockSound();
   $('pause').textContent=pauseAt?'다시 시작':'일시정지';
   msg(pauseAt?'일시정지 상태예요.':'기록 중이에요.'+(straight?' (직선 경로라 길 벗어남 경고는 꺼져 있어요)':''));
@@ -516,7 +525,7 @@ $('stop').onclick=()=>{
   if(!confirm('기록을 끝낼까요?\n끝내면 이어서 기록할 수 없어요.'))return;
   try{localStorage.removeItem(KEY)}catch(e){}
   $('offroute').hidden=true;
-  stopWatch();clearInterval(timer);tick();pocketOff();$('app').classList.remove('trk');
+  stopWatch();clearInterval(timer);tick();pocketOff();$('app').classList.remove('trk');showDestTop();
   try{wake&&wake.release()}catch(e){}
   msg(`종료: ${$('sT').textContent} 동안 ${(walked/1000).toFixed(2)}km 걸었어요. 약 ${kcal()}kcal 소모.`);
   $('stop').disabled=true;$('pause').disabled=true;
@@ -525,7 +534,7 @@ $('stop').onclick=()=>{
 };
 $('courses').onclick=e=>{const b=e.target.closest('button');if(!b)return;const c=courseList[b.dataset.c];
   document.querySelectorAll('.course').forEach(x=>x.style.outline='');b.style.outline='3px solid var(--ac)';
-  setStart(c.r[0]);msg(c.name+' 출발 코스를 골랐어요.')};
+  setStart(c.r[0],c.name+' 출발');msg(c.name+' 출발 코스를 골랐어요.')};
 $('go').onclick=search;
 /* 기록 이어하기: 앱이 꺼졌다 켜져도 저장된 기록이 있으면 묻기 */
 function offerResume(){
