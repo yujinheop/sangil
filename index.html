@@ -39,14 +39,14 @@ button:disabled{opacity:.45}
 <body>
 <div id="app">
 <header>
-<input id="q" placeholder="산 이름 검색 (예: 청계산)" enterkeyhint="search">
+<input id="q" placeholder="산·장소 검색 (예: 청계산, 서울숲)" enterkeyhint="search">
 <button class="dark" id="go">검색</button>
 </header>
 <div id="map"></div>
 <div id="panel">
 <div id="pocketOv" hidden><div id="pkInfo"></div><div id="pkWarn"></div><div id="pkHint">화면을 2초 동안 누르고 있으면 풀려요</div></div>
 <div id="offroute" hidden>⚠ 경로에서 벗어났어요</div>
-<div id="msg">산 이름을 검색하세요.</div>
+<div id="msg">산이나 장소를 검색하세요.</div>
 <div id="saved"></div>
 <div id="results"></div>
 <div id="about" hidden></div>
@@ -148,12 +148,23 @@ async function search(){
     const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=6&accept-language=ko&q='+encodeURIComponent(q));
     const js=await r.json();
     if(!js.length){msg('결과가 없어요. 다른 이름으로 검색해 보세요.');return}
-    msg('산을 고르세요.');
-    $('results').innerHTML=js.map((x,i)=>`<button data-i="${i}">${esc(x.display_name.split(',').slice(0,3).join(','))}${savedNear(+x.lat,+x.lon)?' <b style="color:var(--g)">· 저장된 등산로</b>':''}</button>`).join('');
-    $('results').onclick=e=>{const b=e.target.closest('button');if(!b)return;const x=js[b.dataset.i];loadMountain(+x.lat,+x.lon)};
+    msg('산이나 장소를 고르세요. 산이 아닌 곳은 바로 목적지가 돼요.');
+    const isMt=x=>x.class==='natural'||x.type==='national_park'||x.type==='protected_area'||/산$|봉$|산성$/.test((x.name||'').trim())||!!savedNear(+x.lat,+x.lon);
+    $('results').innerHTML=js.map((x,i)=>`<button data-i="${i}">${isMt(x)?'⛰':'📍'} ${esc(x.display_name.split(',').slice(0,3).join(','))}${savedNear(+x.lat,+x.lon)?' <b style="color:var(--g)">· 저장된 등산로</b>':isMt(x)?'':' <span style="color:var(--mut);font-size:13px">· 목적지로</span>'}</button>`).join('');
+    $('results').onclick=e=>{const b=e.target.closest('button');if(!b)return;const x=js[b.dataset.i];
+      if(isMt(x))loadMountain(+x.lat,+x.lon);else placeDest(x)};
   }catch(e){msg('검색에 실패했어요. 인터넷 연결을 확인하세요.'+(SAVED.length?' 저장된 산은 위 버튼으로 바로 볼 수 있어요.':''))}
 }
 
+/* 산이 아닌 장소(역·공원·주소 등): 바로 목적지로 정하고 도로·인도를 따라 걷기 경로 */
+function placeDest(x){
+  if(tracking()){msg('기록 중에는 목적지를 바꿀 수 없어요.');return}
+  $('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;mtId=null;
+  nodes=new Map();adj=new Map();trailLayer.clearLayers();peakLayer.clearLayers();heads=[];$('courses').innerHTML='';
+  map.setView([+x.lat,+x.lon],15);$('plan').hidden=false;
+  setDest({lat:+x.lat,lon:+x.lon,tags:{}},(x.name||x.display_name.split(',')[0]).trim());
+  msg('목적지를 정했어요. 출발지를 고르면 걷기 경로를 찾아요.');
+}
 async function loadMountain(lat,lon,pick){
   if(tracking()){msg('기록 중에는 다른 산을 불러올 수 없어요. 먼저 [종료]하세요.');return}
   $('results').innerHTML='';
@@ -220,7 +231,23 @@ function dijkstra(s,t){
   if(!D.has(t))return null;const path=[t];let c=t;while(c!==s){c=P.get(c);path.push(c)}return path.reverse().map(n=>nodes.get(n));
 }
 
-function updatePlan(){
+let spd=2.5,roadTok=0;   // 걷는 속도(km/h): 산길 2.5, 도로·인도 4
+async function roadRoute(a,b){
+  const tok=++roadTok;
+  try{
+    const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),12000);
+    const r=await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`,{signal:ctl.signal});
+    clearTimeout(tm);const js=await r.json();
+    if(tok!==roadTok||tracking()||!js.routes||!js.routes.length)return;
+    const pts=js.routes[0].geometry.coordinates.map(c=>[c[1],c[0]]);
+    route=[a,...pts,b];straight=false;spd=4;
+    if(routeLine)map.removeLayer(routeLine);
+    routeLine=L.polyline(route,{color:'#e8742b',weight:6,opacity:.9}).addTo(map);map.fitBounds(routeLine.getBounds(),{padding:[30,30]});
+    const len=lenOf(route);
+    $('info').innerHTML=`<span class="tag">목적지</span><b>${esc(dest.name)}</b><br><span class="tag">출발지</span>정해짐<br>도로·인도 경로 <b>${(len/1000).toFixed(2)}km</b> · 예상 <b>${fmtMin(len/1000/spd*60)}</b> <span style="font-size:13px;color:var(--mut)">(걷기 시속 4km 기준)</span>`;
+  }catch(e){}   // 인터넷이 안 되면 직선 경고 그대로
+}
+function updatePlan(){roadTok++;
   if(routeLine){map.removeLayer(routeLine);routeLine=null}
   route=[];straight=false;
   let html=dest?`<span class="tag">목적지</span><b>${esc(dest.name)}</b>`:'<span style="color:var(--mut)">목적지(빨간 점)를 고르세요.</span>';
@@ -228,7 +255,7 @@ function updatePlan(){
   if(dest&&startPt){
     const [s,ds]=nearest(startPt),[t,dt]=nearest(dest.pt);
     const p=s&&t?dijkstra(s,t):null;
-    if(p&&ds<800){
+    if(p&&ds<800&&dt<800){spd=2.5;
       route=[startPt,...p,dest.pt];
       routeLine=L.polyline(route,{color:'#e8742b',weight:6,opacity:.9}).addTo(map);
       map.fitBounds(routeLine.getBounds(),{padding:[30,30]});
@@ -237,9 +264,9 @@ function updatePlan(){
       const ss=sunset(startPt[0],startPt[1]);if(ss){const back=new Date(Date.now()+len/1000/2.5*3.6e6*1.8);   // 올라갔다 내려오는 시간 대략(내려오기는 0.8배)
         html+=Date.now()>ss?`<div class="warn">⚠ 오늘 일몰(${hm(ss)})이 지났어요. 어두운 산길은 위험해요.</div>`:ss-back<3.6e6?`<div class="warn">⚠ 일몰 ${hm(ss)} · 지금 출발하면 왕복 예상 ${hm(back)} 도착이라 해 지기 전 하산이 빠듯해요.</div>`:`<br><span style="font-size:13px;color:var(--mut)">일몰 ${hm(ss)} · 왕복 예상 ${hm(back)} 하산</span>`}
     }else{
-      route=[startPt,dest.pt];straight=true;
+      route=[startPt,dest.pt];straight=true;spd=2.5;roadRoute(startPt,dest.pt);
       routeLine=L.polyline(route,{color:'#d93025',weight:4,dashArray:'4 8'}).addTo(map);
-      html+=`<div class="warn">⚠ 실제 등산로가 아닙니다<br><span style="font-weight:400">등산로로 이어진 길을 찾지 못해 직선(${(dist(startPt,dest.pt)/1000).toFixed(2)}km)으로만 그렸어요. 이 선을 따라가면 절벽·계곡을 만날 수 있어요. 안내판과 실제 길을 따라가세요.</span></div>`;
+      html+=`<div class="warn">⚠ 실제 길이 아닙니다<br><span style="font-weight:400">이어진 길을 찾는 중이거나 찾지 못해 직선(${(dist(startPt,dest.pt)/1000).toFixed(2)}km)으로만 그렸어요. 이 선을 따라가면 절벽·계곡을 만날 수 있어요. 안내판과 실제 길을 따라가세요.</span></div>`;
     }
   }
   $('info').innerHTML=html;
@@ -305,7 +332,7 @@ async function keepAwake(){if(NATIVE){$('wl').textContent='앱으로 기록 중 
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&watch!==null&&!pauseAt)keepAwake()});
 
 const KEY='sangil-track';
-function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,joined,est,mtId,moveSec,climb,splits,nextKm,lastSplitAt,lastSplitClimb,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,joined,est,mtId,spd,moveSec,climb,splits,nextKm,lastSplitAt,lastSplitClimb,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
 function beginTracking(){
   $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;
   trackLine=L.polyline(trackPts,{color:'#2563eb',weight:5}).addTo(map);
@@ -412,7 +439,7 @@ function onPos(p){
 function remain(o){
   const r=o.d+o.rest;
   $('sR').textContent=(r/1000).toFixed(2);
-  const hrs=(Date.now()-t0-paused)/3.6e6,kmh=walked>100&&hrs>0?walked/1000/hrs:2.5;
+  const hrs=(Date.now()-t0-paused)/3.6e6,kmh=walked>100&&hrs>0?walked/1000/hrs:spd;
   const eta=new Date(Date.now()+r/1000/Math.max(kmh,1)*3.6e6);
   $('sE').textContent=eta.getHours().toString().padStart(2,'0')+':'+eta.getMinutes().toString().padStart(2,'0');
   if(r<50)msg('목적지에 도착했어요! 수고하셨어요.');
@@ -459,10 +486,10 @@ function offerResume(){
   const ago=Math.round((Date.now()-st.saved)/60000);
   msg('');
   $('results').innerHTML=`<div class="warn" style="background:#fff3ea;color:#7a3a0c;border-color:#e8742b">끝나지 않은 기록이 있어요<br><span style="font-weight:400">${esc(st.dest?st.dest.name:'')} · ${(st.walked/1000).toFixed(2)}km · ${ago}분 전 저장</span></div><div class="row"><button class="pri" id="resYes">이어서 기록</button><button id="resNo">버리고 새로 시작</button></div>`;
-  $('resNo').onclick=()=>{if(!confirm('저장된 기록을 지울까요?'))return;try{localStorage.removeItem(KEY)}catch(e){}$('results').innerHTML='';msg('산 이름을 검색하세요.');showSaved()};
+  $('resNo').onclick=()=>{if(!confirm('저장된 기록을 지울까요?'))return;try{localStorage.removeItem(KEY)}catch(e){}$('results').innerHTML='';msg('산이나 장소를 검색하세요.');showSaved()};
   $('resYes').onclick=async()=>{
     const sm=st.mtId&&SAVED.find(m=>m.id===st.mtId);if(sm){try{await loadSaved(sm)}catch(e){}$('plan').hidden=true;$('about').hidden=true;$('courses').innerHTML=''}   // 빠진 구간을 등산로로 추정하려고 등산로 다시 열기
-    ({t0,paused,pauseAt,walked}=st);moveSec=st.moveSec||0;lastFixAt=0;climb=st.climb||0;altRef=null;splits=st.splits||[];nextKm=st.nextKm||1000;lastSplitAt=st.lastSplitAt||0;lastSplitClimb=st.lastSplitClimb||0;trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;off=0;joined=st.joined!==false;est=st.est||[];est.forEach(drawEst);last=trackPts.length?trackPts[trackPts.length-1]:null;lastSeen=st.pauseAt?0:st.saved;mtId=st.mtId||null;
+    ({t0,paused,pauseAt,walked}=st);moveSec=st.moveSec||0;lastFixAt=0;climb=st.climb||0;altRef=null;splits=st.splits||[];nextKm=st.nextKm||1000;lastSplitAt=st.lastSplitAt||0;lastSplitClimb=st.lastSplitClimb||0;trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;off=0;joined=st.joined!==false;est=st.est||[];est.forEach(drawEst);last=trackPts.length?trackPts[trackPts.length-1]:null;lastSeen=st.pauseAt?0:st.saved;mtId=st.mtId||null;spd=st.spd||2.5;
     if(route.length)routeLine=L.polyline(route,{color:straight?'#d93025':'#e8742b',weight:straight?4:6,opacity:.9,dashArray:straight?'4 8':null}).addTo(map);
     if(dest)destMk=L.circleMarker(dest.pt,{radius:12,color:'#c0392b',weight:3,fill:false}).bindTooltip(dest.name,{permanent:true,direction:'top'}).addTo(map);
     beginTracking();tick();checkSplit();
