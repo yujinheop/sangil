@@ -28,6 +28,7 @@ button:disabled{opacity:.45}
 .stat span{font-size:12px;color:var(--mut)}
 .big b{font-size:26px}
 .warn{background:#fdecea;color:#a3221b;border:2px solid #d93025;border-radius:10px;padding:8px 10px;font-weight:700;margin:6px 0}
+#pocketOv{position:fixed;inset:0;z-index:5000;background:#000;color:#555;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;touch-action:none;user-select:none;-webkit-user-select:none}#pocketOv[hidden]{display:none}#pkInfo{font-size:22px;color:#666;text-align:center}#pkWarn{font-size:20px;color:#d93025;font-weight:700;text-align:center}#pkHint{font-size:14px;color:#444}
 #offroute.info{background:#1f5f3f;font-size:16px}
 #offroute{position:fixed;left:56px;right:10px;top:calc(env(safe-area-inset-top) + 64px);z-index:1000;background:#d93025;color:#fff;font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #about{background:#f4f7f5;border-radius:10px;padding:10px;margin:4px 0 8px;font-size:14px}#about h3{margin:0 0 4px;font-size:17px;color:var(--g)}#about .src{font-size:12px;color:var(--mut)}#about .src a{color:var(--mut)}
@@ -43,6 +44,7 @@ button:disabled{opacity:.45}
 </header>
 <div id="map"></div>
 <div id="panel">
+<div id="pocketOv" hidden><div id="pkInfo"></div><div id="pkWarn"></div><div id="pkHint">화면을 2초 동안 누르고 있으면 풀려요</div></div>
 <div id="offroute" hidden>⚠ 경로에서 벗어났어요</div>
 <div id="msg">산 이름을 검색하세요.</div>
 <div id="saved"></div>
@@ -77,6 +79,8 @@ button:disabled{opacity:.45}
 <button id="pause">일시정지</button>
 <button id="center">내 위치로</button>
 <button id="stop">종료</button>
+</div>
+<div class="row"><button id="pocket" style="background:#17231c;color:#fff">🌙 주머니 모드 (검은 화면, 기록은 계속)</button>
 </div>
 <div id="splits" style="font-size:14px;margin:6px 0"></div>
 <div id="wl" style="font-size:13px;color:var(--mut)"></div>
@@ -132,7 +136,7 @@ async function loadSaved(m){
   d.w.forEach((w,i)=>els.push({type:'way',id:i+1,nodes:w.map(k=>k+1)}));
   d.p.forEach((p,i)=>els.push({type:'node',id:1e9+i,lat:p[0],lon:p[1],tags:{natural:'peak',name:p[2]||undefined,ele:p[3]||undefined}}));
   d.h.forEach((h,i)=>els.push({type:'node',id:2e9+i,lat:h[0],lon:h[1],tags:{name:h[2]}}));
-  build({elements:els});showAbout(m,d);
+  build({elements:els});showAbout(m,d);mtId=m.id;
 }
 
 async function search(){
@@ -154,7 +158,7 @@ async function loadMountain(lat,lon,pick){
   if(tracking()){msg('기록 중에는 다른 산을 불러올 수 없어요. 먼저 [종료]하세요.');return}
   $('results').innerHTML='';
   dest=null;startPt=null;if(startMk){map.removeLayer(startMk);startMk=null}if(destMk){map.removeLayer(destMk);destMk=null}
-  updatePlan();$('courses').innerHTML='';$('about').hidden=true;$('saved').innerHTML='';
+  updatePlan();$('courses').innerHTML='';$('about').hidden=true;mtId=null;$('saved').innerHTML='';
   map.setView([lat,lon],14);
   const sv=pick||savedNear(lat,lon);
   if(sv){try{msg('저장된 등산로를 여는 중…');await loadSaved(sv);return}catch(e){msg('저장된 등산로를 열지 못해 서버에서 받아요…')}}
@@ -267,6 +271,19 @@ $('pickMap').onclick=()=>{picking=true;msg('지도에서 출발 지점을 누르
 map.on('click',e=>{if(picking){picking=false;setStart([e.latlng.lat,e.latlng.lng]);msg('출발지를 정했어요.')}});
 
 /* tracking */
+/* 빠진 구간 채우기: 기록이 1분 넘게 끊겼다가 50m 넘게 떨어진 곳에서 다시 잡히면, 그 사이를 등산로를 따라 걸은 것으로 추정 */
+let lastSeen=0,est=[],estLayer=L.layerGroup().addTo(map),mtId=null;
+function fillGap(a,b,ms){
+  let p=null;
+  if(adj.size){const [s,ds]=nearest(a),[t,dt]=nearest(b);
+    if(s&&t&&ds<150&&dt<150){const q=dijkstra(s,t);if(q&&lenOf([a,...q,b])<3*dist(a,b)+300)p=[a,...q,b]}}
+  const onTrail=!!p;if(!p)p=[a,b];
+  const len=lenOf(p);walked+=len;moveSec+=Math.min(ms/1000,len/1000/2.5*3600);
+  est.push(p);drawEst(p);
+  trackLine=L.polyline([b],{color:'#2563eb',weight:5}).addTo(map);   // 실제 기록 선은 끊고 새로 시작
+  msg(`기록이 ${Math.round(ms/60000)}분 끊겼던 구간 ${(len/1000).toFixed(2)}km를 ${onTrail?'등산로를 따라':'직선으로'} 추정해 채웠어요(하늘색 점선).`);
+}
+const drawEst=p=>L.polyline(p,{color:'#60a5fa',weight:5,dashArray:'6 8'}).bindTooltip('추정 구간(기록이 끊겼던 곳)').addTo(estLayer);
 let watch=null,t0=0,paused=0,pauseAt=0,walked=0,last=null,trackPts=[],trackLine=null,me=null,timer=null,wake=null;
 /* 설치형 안드로이드 앱(산길 동행 앱)에서는 화면이 꺼져도 기록: 알림창에 '기록 중'이 뜨는 백그라운드 위치 */
 const NATIVE=!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform());
@@ -288,7 +305,7 @@ async function keepAwake(){if(NATIVE){$('wl').textContent='앱으로 기록 중 
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&watch!==null&&!pauseAt)keepAwake()});
 
 const KEY='sangil-track';
-function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,joined,moveSec,climb,splits,nextKm,lastSplitAt,lastSplitClimb,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,joined,est,mtId,moveSec,climb,splits,nextKm,lastSplitAt,lastSplitClimb,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
 function beginTracking(){
   $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;
   trackLine=L.polyline(trackPts,{color:'#2563eb',weight:5}).addTo(map);
@@ -299,7 +316,7 @@ function beginTracking(){
 }
 $('start').onclick=()=>{
   if(straight&&!confirm('이 경로는 실제 등산로가 아닌 직선입니다.\n선을 그대로 따라가면 위험할 수 있어요.\n\n그래도 출발할까요?'))return;
-  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;joined=false;moveSec=0;lastFixAt=0;climb=0;altRef=null;splits=[];nextKm=1000;lastSplitAt=0;lastSplitClimb=0;sunWarned=false;
+  t0=Date.now();paused=0;pauseAt=0;walked=0;last=null;trackPts=[];off=0;joined=false;lastSeen=0;est=[];estLayer.clearLayers();moveSec=0;lastFixAt=0;climb=0;altRef=null;splits=[];nextKm=1000;lastSplitAt=0;lastSplitClimb=0;sunWarned=false;
   beginTracking();save();
 };
 /* 길 벗어남 경고: 경로 선분까지 거리가 10m 넘는 상태가 연속 3번이면 경고 */
@@ -333,6 +350,19 @@ function sunset(lat,lon,d=new Date()){
   return new Date((Jt+Math.acos(cw)/(2*Math.PI)-2440587.5)*864e5);
 }
 const hm=t=>t.getHours().toString().padStart(2,'0')+':'+t.getMinutes().toString().padStart(2,'0');
+/* 주머니 모드: 화면을 검게 덮고 터치를 막음. 화면은 켜진 상태라 기록과 경고는 계속(아이폰은 옆 버튼으로 끄면 멈춤) */
+let pkTimer=null,pkHold=null;
+function pocketOn(){$('pocketOv').hidden=false;keepAwake();pkUpdate();pkTimer=setInterval(pkUpdate,5000);
+  try{document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()}catch(e){}}
+function pocketOff(){$('pocketOv').hidden=true;clearInterval(pkTimer);try{document.fullscreenElement&&document.exitFullscreen()}catch(e){}}
+function pkUpdate(){$('pkInfo').innerHTML=`${$('sT').textContent}<br>${$('sD').textContent}km · 남은 ${$('sR').textContent}km`;
+  $('pkWarn').textContent=!$('offroute').hidden&&!$('offroute').classList.contains('info')?$('offroute').textContent:''}
+$('pocket').onclick=pocketOn;
+const ov=$('pocketOv');
+const hold=e=>{e.preventDefault();clearTimeout(pkHold);$('pkHint').style.color='#888';pkHold=setTimeout(()=>{pocketOff();$('pkHint').style.color=''},2000)};
+const unhold=e=>{e.preventDefault();clearTimeout(pkHold);$('pkHint').style.color=''};
+ov.addEventListener('touchstart',hold,{passive:false});ov.addEventListener('touchend',unhold,{passive:false});ov.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+ov.addEventListener('mousedown',hold);ov.addEventListener('mouseup',unhold);ov.addEventListener('contextmenu',e=>e.preventDefault());
 const OFF_M=10,OFF_N=3;let off=0,offOn=false,actx=null,lastBeep=0;
 function unlockSound(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}}
 function beep(){if(!actx)return;try{const t=actx.currentTime;[0,.35].forEach(d=>{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.4,t+d);g.gain.exponentialRampToValueAtTime(.001,t+d+.3);o.start(t+d);o.stop(t+d+.3)})}catch(e){}}
@@ -358,7 +388,7 @@ function checkOff(d){
   off=d>OFF_M?off+1:0;
   const was=offOn;offOn=off>=OFF_N;
   $('offroute').hidden=!offOn;
-  if(offOn){$('offroute').textContent=`⚠ 경로에서 ${Math.round(d)}m 벗어났어요`;
+  if(offOn){$('offroute').textContent=`⚠ 경로에서 ${Math.round(d)}m 벗어났어요`;if(!$('pocketOv').hidden)pkUpdate();
     if(Date.now()-lastBeep>15000){lastBeep=Date.now();beep();try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e){}}}
   else if(was){msg('경로로 돌아왔어요.');lastBeep=0}
 }
@@ -371,7 +401,9 @@ function onPos(p){
   if(acc>40)return;
   const r=route.length>1?onRoute(pt):null;
   if(r)checkOff(r.d);
-  if(last){const d=dist(last,pt);if(d<4)return;walked+=d;if(lastFixAt)moveSec+=Math.min((Date.now()-lastFixAt)/1000,30)}
+  const gapMs=lastSeen?Date.now()-lastSeen:0;lastSeen=Date.now();
+  if(last&&gapMs>60000&&dist(last,pt)>50){fillGap(last,pt,gapMs)}   // 화면이 꺼졌던 동안 빠진 구간
+  else if(last){const d=dist(last,pt);if(d<4)return;walked+=d;if(lastFixAt)moveSec+=Math.min((Date.now()-lastFixAt)/1000,30)}
   lastFixAt=Date.now();
   last=pt;trackPts.push(pt);trackLine.addLatLng(pt);
   checkSplit();save();
@@ -402,14 +434,14 @@ function tick(){
     $('sN').style.color=left<60?'#d93025':''}}
   const h=ms/3.6e6;$('sS').textContent=h>0.01?(walked/1000/h).toFixed(1):'-';
 }
-$('pause').onclick=()=>{lastFixAt=0;last=null;if(pauseAt){paused+=Date.now()-pauseAt;pauseAt=0;$('pause').textContent='일시정지';msg('기록 중이에요.');keepAwake()}
+$('pause').onclick=()=>{lastFixAt=0;last=null;lastSeen=0;if(pauseAt){paused+=Date.now()-pauseAt;pauseAt=0;$('pause').textContent='일시정지';msg('기록 중이에요.');keepAwake()}
   else{pauseAt=Date.now();$('pause').textContent='다시 시작';msg('일시정지했어요.')}save()};
 $('center').onclick=()=>{if(me)map.setView(me.getLatLng(),16)};
 $('stop').onclick=()=>{
   if(!confirm('기록을 끝낼까요?\n끝내면 이어서 기록할 수 없어요.'))return;
   try{localStorage.removeItem(KEY)}catch(e){}
   $('offroute').hidden=true;
-  stopWatch();clearInterval(timer);tick();
+  stopWatch();clearInterval(timer);tick();pocketOff();
   try{wake&&wake.release()}catch(e){}
   msg(`종료: ${$('sT').textContent} 동안 ${(walked/1000).toFixed(2)}km 걸었어요. 약 ${kcal()}kcal 소모.`);
   $('stop').disabled=true;$('pause').disabled=true;
@@ -428,13 +460,14 @@ function offerResume(){
   msg('');
   $('results').innerHTML=`<div class="warn" style="background:#fff3ea;color:#7a3a0c;border-color:#e8742b">끝나지 않은 기록이 있어요<br><span style="font-weight:400">${esc(st.dest?st.dest.name:'')} · ${(st.walked/1000).toFixed(2)}km · ${ago}분 전 저장</span></div><div class="row"><button class="pri" id="resYes">이어서 기록</button><button id="resNo">버리고 새로 시작</button></div>`;
   $('resNo').onclick=()=>{if(!confirm('저장된 기록을 지울까요?'))return;try{localStorage.removeItem(KEY)}catch(e){}$('results').innerHTML='';msg('산 이름을 검색하세요.');showSaved()};
-  $('resYes').onclick=()=>{
-    ({t0,paused,pauseAt,walked}=st);moveSec=st.moveSec||0;lastFixAt=0;climb=st.climb||0;altRef=null;splits=st.splits||[];nextKm=st.nextKm||1000;lastSplitAt=st.lastSplitAt||0;lastSplitClimb=st.lastSplitClimb||0;trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;last=null;off=0;joined=st.joined!==false;
+  $('resYes').onclick=async()=>{
+    const sm=st.mtId&&SAVED.find(m=>m.id===st.mtId);if(sm){try{await loadSaved(sm)}catch(e){}$('plan').hidden=true;$('about').hidden=true;$('courses').innerHTML=''}   // 빠진 구간을 등산로로 추정하려고 등산로 다시 열기
+    ({t0,paused,pauseAt,walked}=st);moveSec=st.moveSec||0;lastFixAt=0;climb=st.climb||0;altRef=null;splits=st.splits||[];nextKm=st.nextKm||1000;lastSplitAt=st.lastSplitAt||0;lastSplitClimb=st.lastSplitClimb||0;trackPts=st.pts||[];route=st.route||[];straight=!!st.straight;dest=st.dest;startPt=st.startPt;off=0;joined=st.joined!==false;est=st.est||[];est.forEach(drawEst);last=trackPts.length?trackPts[trackPts.length-1]:null;lastSeen=st.pauseAt?0:st.saved;mtId=st.mtId||null;
     if(route.length)routeLine=L.polyline(route,{color:straight?'#d93025':'#e8742b',weight:straight?4:6,opacity:.9,dashArray:straight?'4 8':null}).addTo(map);
     if(dest)destMk=L.circleMarker(dest.pt,{radius:12,color:'#c0392b',weight:3,fill:false}).bindTooltip(dest.name,{permanent:true,direction:'top'}).addTo(map);
     beginTracking();tick();checkSplit();
     if(trackPts.length)map.setView(trackPts[trackPts.length-1],16);else if(routeLine)map.fitBounds(routeLine.getBounds());
-    msg('이어서 기록해요. 앱이 꺼져 있던 동안 걸은 길은 기록되지 않았어요.');
+    msg('이어서 기록해요. 꺼져 있던 동안 이동한 곳은 위치가 잡히면 등산로를 따라 추정해 채워요.');
   };
 }
 savedReady.then(offerResume);
