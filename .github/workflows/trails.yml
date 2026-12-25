@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   push:
-    paths: ['tools/mountains.json', 'tools/fetch_trails.py']
+    paths: ['tools/mountains.json', 'tools/fetch_trails.py', 'tools/fetch_info.py']
 concurrency:
   group: trails-${{ github.ref }}
   cancel-in-progress: false
@@ -18,8 +18,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # 앞선 작업이 올린 등산로까지 받아서 이미 있는 산은 건너뜀
       - run: python3 tools/fetch_trails.py ${{ inputs.all && '--all' || '' }}
         timeout-minutes: 300
+      - run: python3 tools/fetch_info.py
+        if: always()
       - name: 바뀐 등산로 파일 올리기
         if: always()
         run: |

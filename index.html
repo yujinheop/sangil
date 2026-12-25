@@ -29,6 +29,7 @@ button:disabled{opacity:.45}
 .big b{font-size:26px}
 .warn{background:#fdecea;color:#a3221b;border:2px solid #d93025;border-radius:10px;padding:8px 10px;font-weight:700;margin:6px 0}
 #offroute{position:fixed;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 64px);z-index:1000;background:#d93025;color:#fff;font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#about{background:#f4f7f5;border-radius:10px;padding:10px;margin:4px 0 8px;font-size:14px}#about h3{margin:0 0 4px;font-size:17px;color:var(--g)}#about .src{font-size:12px;color:var(--mut)}#about .src a{color:var(--mut)}
 #saved{margin:4px 0 2px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#saved button{background:#e7f2ea;font-weight:700;text-align:left;line-height:1.25}#saved .t{grid-column:1/-1;font-size:13px;color:var(--mut)}
 .tag{display:inline-block;background:#fff3ea;color:#a4480f;border-radius:8px;padding:2px 8px;font-size:13px;margin:2px 4px 2px 0}
 </style>
@@ -45,6 +46,7 @@ button:disabled{opacity:.45}
 <div id="msg">산 이름을 검색하세요.</div>
 <div id="saved"></div>
 <div id="results"></div>
+<div id="about" hidden></div>
 <div id="plan" hidden>
 <div id="info"></div>
 <div class="row">
@@ -88,9 +90,20 @@ let nodes=new Map(),adj=new Map(),trailLayer=L.layerGroup().addTo(map),peakLayer
 let heads=[],dest=null,startPt=null,startMk=null,routeLine=null,route=[],picking=false,straight=false,destMk=null;
 const tracking=()=>watch!==null;
 
+/* 산 소개: 가장 높은 봉우리 높이(지도 자료) + 위키백과 요약 */
+function showAbout(m,d){
+  const top=d.p.filter(p=>p[3]).sort((a,b)=>b[3]-a[3])[0],inf=INFO[m.id];
+  let h=`<h3>⛰ ${esc(m.name)}</h3><div>${esc(m.sub)}${top?` · 최고봉 ${esc(top[2]||'')} <b>${top[3]}m</b>`:''} · 등산로 ${d.w.length}갈래 · 봉우리 ${d.p.length}곳</div>`;
+  if(inf){const full=inf.desc,short=full.length>150?full.slice(0,150)+'…':full;
+    h+=`<div id="aboutTxt" style="margin-top:6px">${esc(short)}</div>`+(full.length>150?`<button id="aboutMore" style="min-height:32px;padding:4px 10px;margin-top:4px;font-size:13px">더 보기</button>`:'')+
+      `<div class="src">출처: <a href="${esc(inf.url)}" target="_blank" rel="noopener">위키백과 「${esc(inf.title)}」</a> (CC BY-SA)</div>`;}
+  $('about').innerHTML=h;$('about').hidden=false;
+  const mb=$('aboutMore');if(mb)mb.onclick=()=>{$('aboutTxt').textContent=inf.desc;mb.remove()};
+}
 /* 앱 안에 저장해 둔 등산로 (서버 없이 바로 뜸) */
 // 저장된 산 목록은 trails/index.json (tools/mountains.json 에 산을 추가하면 GitHub Actions가 만들어 줌)
-let SAVED=[];
+let SAVED=[],INFO={};
+fetch('trails/info.json').then(r=>r.json()).then(j=>{INFO=j}).catch(()=>{});
 const savedReady=fetch('trails/index.json').then(r=>r.json()).then(js=>{SAVED=js.map(m=>({...m,file:`trails/${m.id}.json`}))}).catch(()=>{});
 function savedNear(lat,lon){let best=null,bd=1e12;for(const m of SAVED){const d=dist([lat,lon],[m.lat,m.lon]);if(d<m.r&&d<bd){bd=d;best=m}}return best}
 function showSaved(){$('saved').innerHTML='<div class="t">저장된 등산로 (인터넷 없이도 열려요)</div>'+SAVED.map((m,i)=>`<button data-s="${i}">⛰ ${esc(m.name)}<br><span style="font-weight:400;font-size:12px">${esc(m.sub)}</span></button>`).join('')}
@@ -103,7 +116,7 @@ async function loadSaved(m){
   d.w.forEach((w,i)=>els.push({type:'way',id:i+1,nodes:w.map(k=>k+1)}));
   d.p.forEach((p,i)=>els.push({type:'node',id:1e9+i,lat:p[0],lon:p[1],tags:{natural:'peak',name:p[2]||undefined,ele:p[3]||undefined}}));
   d.h.forEach((h,i)=>els.push({type:'node',id:2e9+i,lat:h[0],lon:h[1],tags:{name:h[2]}}));
-  build({elements:els});
+  build({elements:els});showAbout(m,d);
 }
 
 async function search(){
@@ -125,7 +138,7 @@ async function loadMountain(lat,lon,pick){
   if(tracking()){msg('기록 중에는 다른 산을 불러올 수 없어요. 먼저 [종료]하세요.');return}
   $('results').innerHTML='';
   dest=null;startPt=null;if(startMk){map.removeLayer(startMk);startMk=null}if(destMk){map.removeLayer(destMk);destMk=null}
-  updatePlan();$('courses').innerHTML='';
+  updatePlan();$('courses').innerHTML='';$('about').hidden=true;
   map.setView([lat,lon],14);
   const sv=pick||savedNear(lat,lon);
   if(sv){try{msg('저장된 등산로를 여는 중…');await loadSaved(sv);return}catch(e){msg('저장된 등산로를 열지 못해 서버에서 받아요…')}}
@@ -243,7 +256,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 const KEY='sangil-track';
 function save(){try{localStorage.setItem(KEY,JSON.stringify({v:2,t0,paused,pauseAt,walked,pts:trackPts.slice(-3000),route,straight,dest,startPt,saved:Date.now()}))}catch(e){}}
 function beginTracking(){
-  $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('track').hidden=false;
+  $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;
   trackLine=L.polyline(trackPts,{color:'#2563eb',weight:5}).addTo(map);
   watch=navigator.geolocation.watchPosition(onPos,e=>msg('위치 신호가 약해요…'),{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
   timer=setInterval(tick,1000);keepAwake();unlockSound();

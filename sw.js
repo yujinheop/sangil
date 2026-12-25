@@ -1,6 +1,6 @@
 // 산길 동행 오프라인 저장: 인터넷 될 때 한 번 열면 앱·저장된 등산로를 휴대폰에 보관
 const APP='sangil-app-v1',TILES='sangil-tiles-v1',MAX_TILES=3000;
-const SHELL=['./','./index.html','./trails/index.json',
+const SHELL=['./','./index.html','./trails/index.json','./trails/info.json',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js'];
 async function cacheAll(){const c=await caches.open(APP);
