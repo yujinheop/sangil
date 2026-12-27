@@ -46,6 +46,10 @@ button:disabled{opacity:.45}
 #hist .h{display:block;width:100%;text-align:left;margin:4px 0;background:#f4f7f5;color:var(--ink)}#hist .sum{background:var(--g2);border-radius:10px;padding:8px 10px;margin:4px 0;font-size:15px}#hist .sum b{color:var(--g);font-size:18px}
 #wx{background:#eef5fb;border-radius:10px;padding:8px 10px;margin:6px 0;font-size:15px;line-height:1.5}#wx:empty{display:none}
 #backOpts button{display:block;width:100%;text-align:left;margin:4px 0;background:#f4f7f5;color:var(--ink)}
+#peakList .t{font-size:13px;color:var(--mut);margin:6px 0 2px}#peakList .pk{display:block;width:100%;text-align:left;margin:4px 0;background:#f4f7f5;color:var(--ink);line-height:1.45}#peakList .pk.on{outline:3px solid var(--ac)}
+#peakList .n{display:inline-block;min-width:24px;height:24px;line-height:24px;border-radius:12px;background:#c0392b;color:#fff;text-align:center;font-weight:800;font-size:14px;margin-right:6px}#peakList .d{font-size:14px;color:var(--mut)}#peakList .ad{font-size:14px}#peakList .best{font-size:12px;background:#fff3ea;color:#a4480f;border-radius:6px;padding:1px 6px}
+.pkI{background:none;border:0}.pkI b{display:block;width:26px;height:26px;line-height:22px;border-radius:13px;background:#c0392b;color:#fff;border:2px solid #fff;text-align:center;font-size:13px;font-weight:800;box-shadow:0 1px 4px rgba(0,0,0,.4);box-sizing:border-box}
+.pkI span{position:absolute;left:28px;top:3px;white-space:nowrap;font-size:13px;font-weight:700;color:#7a1f14;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff}
 #offroute.info{background:#1f5f3f;font-size:16px}
 #offroute{position:fixed;left:56px;right:10px;top:calc(env(safe-area-inset-top) + 104px);z-index:1000;background:#d93025;color:#fff;font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #about{background:#f4f7f5;border-radius:10px;padding:10px;margin:4px 0 8px;font-size:14px}#about h3{margin:0 0 4px;font-size:17px;color:var(--g)}#about .src{font-size:12px;color:var(--mut)}#about .src a{color:var(--mut)}
@@ -77,6 +81,7 @@ button:disabled{opacity:.45}
 <div id="homeBtns" class="row"><button id="histBtn">📒 지난 산행 기록</button></div>
 <div id="hist" hidden></div>
 <div id="results"></div>
+<div id="peakList" hidden></div>
 <div id="about" hidden></div>
 <div id="plan" hidden>
 <div id="info"></div>
@@ -162,7 +167,7 @@ async function loadSaved(m){
   const els=[];
   d.n.forEach((c,i)=>els.push({type:'node',id:i+1,lat:c[0],lon:c[1],ele:d.e?d.e[i]:undefined}));   // e: 점마다 높이(m)   // 번호 0은 '없음'으로 읽히므로 1부터
   d.w.forEach((w,i)=>els.push({type:'way',id:i+1,nodes:w.map(k=>k+1)}));
-  d.p.forEach((p,i)=>els.push({type:'node',id:1e9+i,lat:p[0],lon:p[1],tags:{natural:'peak',name:p[2]||undefined,ele:p[3]||undefined}}));
+  d.p.forEach((p,i)=>els.push({type:'node',id:1e9+i,lat:p[0],lon:p[1],tags:{natural:'peak',name:p[2]||undefined,ele:p[3]||undefined,addr:p[4]||undefined}}));
   d.h.forEach((h,i)=>els.push({type:'node',id:2e9+i,lat:h[0],lon:h[1],tags:{name:h[2]}}));
   build({elements:els});showAbout(m,d);mtId=m.id;
 }
@@ -187,7 +192,7 @@ async function search(){
 /* 산이 아닌 장소(역·공원·주소 등): 바로 목적지로 정하고 도로·인도를 따라 걷기 경로 */
 function placeDest(x){
   if(tracking()){msg('기록 중에는 목적지를 바꿀 수 없어요.');return}
-  $('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;mtId=null;
+  $('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('peakList').hidden=true;mtId=null;
   nodes=new Map();adj=new Map();compCache=new Map();trailLayer.clearLayers();peakLayer.clearLayers();heads=[];$('courses').innerHTML='';
   map.setView([+x.lat,+x.lon],15);$('plan').hidden=false;
   setDest({lat:+x.lat,lon:+x.lon,tags:{}},(x.name||x.display_name.split(',')[0]).trim());
@@ -231,19 +236,33 @@ function build(js){
     for(let i=1;i<pts.length;i++)link(pts[i-1],pts[i]);
     L.polyline(pts.map(n=>nodes.get(n)),{color:'#8a5a2b',weight:3,opacity:.7,dashArray:'6 5'}).addTo(trailLayer);
   }
-  peaks.forEach(p=>{
-    const nm=(p.tags.name||'이름 없는 봉우리')+(p.tags.ele?` (${Math.round(p.tags.ele)}m)`:'');
-    L.circleMarker([p.lat,p.lon],{radius:9,color:'#fff',weight:2,fillColor:'#c0392b',fillOpacity:1})
-      .bindTooltip(nm,{permanent:!!p.tags.name&&peaks.length<15,direction:'top'})
-      .on('click',()=>setDest(p,nm)).addTo(peakLayer);
+  // 봉우리마다 번호: 이름 있는 봉우리 먼저, 높은 순. 지도 빨간 점에 번호·이름, 아래 글에 같은 번호로 설명
+  peaks.sort((a,b)=>(!!b.tags.name-!!a.tags.name)||((+b.tags.ele||0)-(+a.tags.ele||0)));
+  peaks.forEach((p,i)=>{p.no=i+1;
+    const nm=(p.tags.name||'이름 없는 봉우리')+(p.tags.ele?` (${Math.round(p.tags.ele)}m)`:'');p.label=nm;
+    L.marker([p.lat,p.lon],{icon:L.divIcon({className:'pkI',html:`<b>${p.no}</b>${p.tags.name?`<span>${esc(p.tags.name)}</span>`:''}`,iconSize:[26,26],iconAnchor:[13,13]})})
+      .on('click',()=>pickPeak(p)).addTo(peakLayer);
   });
+  showPeakList(peaks);
   $('plan').hidden=false;
-  msg(peaks.length?`봉우리 ${peaks.length}곳을 찾았어요. 빨간 점(목적지)을 누르세요.`:'봉우리 정보가 없어요. 지도를 길게 눌러 목적지를 정할 수 있어요.');
+  msg(peaks.length?`봉우리 ${peaks.length}곳을 찾았어요. 빨간 번호(목적지)를 누르세요. 아래에 번호별 설명이 있어요.`:'봉우리 정보가 없어요. 지도를 길게 눌러 목적지를 정할 수 있어요.');
   $('info').innerHTML='';
 }
 
 map.on('contextmenu',e=>{if(tracking()){msg('기록 중에는 목적지를 바꿀 수 없어요.');return}setDest({lat:e.latlng.lat,lon:e.latlng.lng,tags:{}},'선택한 지점')});
 
+function pickPeak(p){setDest(p,p.tags.name||'이름 없는 봉우리');document.querySelectorAll('#peakList .pk').forEach(b=>b.classList.toggle('on',+b.dataset.p===p.no))}
+function showPeakList(peaks){const el=$('peakList');if(!peaks.length){el.hidden=true;el.innerHTML='';return}el.hidden=false;
+  const top=Math.max(...peaks.map(p=>+p.tags.ele||0));
+  el.innerHTML=`<div class="t">봉우리 ${peaks.length}곳 · 번호를 누르면 목적지가 돼요</div>`+peaks.map(p=>`<button class="pk" data-p="${p.no}"><span class="n">${p.no}</span><b>${esc(p.tags.name||'이름 없는 봉우리')}</b>${p.tags.ele?` ${Math.round(p.tags.ele)}m`:''}${top&&+p.tags.ele===top?' <span class="best">최고봉</span>':''}${p.tags.addr?`<br><span class="ad">📍 ${esc(p.tags.addr)}</span>`:''}<br><span class="d" id="pkd${p.no}">길 찾는 중…</span></button>`).join('');
+  el.onclick=e=>{const b=e.target.closest('.pk');if(!b)return;const p=peaks.find(x=>x.no===+b.dataset.p);pickPeak(p);map.setView([p.lat,p.lon],Math.max(map.getZoom(),14))};
+  let i=0;const step=()=>{if(el.hidden||peaks!==peakPts)return;const p=peaks[i++];if(!p)return;$('pkd'+p.no).innerHTML=peakDesc(p);setTimeout(step,0)};setTimeout(step,50)}   // 조금씩 계산해 화면이 멈추지 않게
+function peakDesc(p){const [t,dt]=nearest([p.lat,p.lon]);if(!t||dt>400)return '등산로에서 떨어져 있어 길을 계산하지 못했어요.';
+  let best=null,n=0;const seen=new Set();
+  for(const h of heads){const [s,ds]=nearest(h.pt,t);if(!s||ds>600||seen.has(s))continue;seen.add(s);const q=dijkstra(s,t);if(!q)continue;const r=[h.pt,...q,[p.lat,p.lon]],len=lenOf(r);if(len<300)continue;n++;if(!best||len<best.len)best={name:h.name,r,len}}
+  if(!best)return '이어진 입구 정보가 없어요. 누르면 출발지에서 가는 길을 찾아요.';
+  const pf=profile(best.r);
+  return `가장 짧은 길: ${esc(best.name)}에서 ${(best.len/1000).toFixed(1)}km`+(pf.ok?` · 약 ${fmtMin(pf.hrs*60)} · 오르막 ${Math.round(pf.up/10)*10}m`:'')+`<br>거리 ${lvTxt(lvDist(best.len))} · 가파름 ${pf.ok?lvTxt(lvSteep(pf)):'모름'}`+(n>1?` · 오르는 입구 ${n}곳`:'')}
 function setDest(p,nm){if(tracking()){msg('기록 중에는 목적지를 바꿀 수 없어요.');return}
   dest={pt:[p.lat,p.lon],name:nm,ele:p.tags&&p.tags.ele?Math.round(parseFloat(p.tags.ele)):null};if(destMk)map.removeLayer(destMk);
   destMk=L.circleMarker(dest.pt,{radius:12,color:'#c0392b',weight:3,fill:false}).addTo(map);showDestTop();updatePlan();courses();loadWx(dest)}
@@ -429,7 +448,7 @@ function showWhere(pt){
 function beginTracking(){
   if(!tripName)tripName=dest?dest.name:'';   // 지난 산행 기록에 남길 이름(되돌아가기로 목적지가 바뀌어도 처음 목적지)
   $('app').classList.add('trk');if(dest)$('wDest').textContent=dest.name;
-  $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;$('homeBtns').hidden=true;$('hist').hidden=true;
+  $('plan').hidden=true;$('results').innerHTML='';$('saved').innerHTML='';$('about').hidden=true;$('track').hidden=false;$('homeBtns').hidden=true;$('hist').hidden=true;$('peakList').hidden=true;
   trackLine=L.polyline(trackPts,{color:'#2563eb',weight:5}).addTo(map);
   startWatch();showDestTop();
   timer=setInterval(tick,1000);keepAwake();unlockSound();
