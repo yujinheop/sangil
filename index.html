@@ -50,6 +50,8 @@ button:disabled{opacity:.45}
 #peakList .n{display:inline-block;min-width:24px;height:24px;line-height:24px;border-radius:12px;background:#c0392b;color:#fff;text-align:center;font-weight:800;font-size:14px;margin-right:6px}#peakList .d{font-size:14px;color:var(--mut)}#peakList .ad{font-size:14px}#peakList .best{font-size:12px;background:#fff3ea;color:#a4480f;border-radius:6px;padding:1px 6px}
 .pkI{background:none;border:0}.pkI b{display:block;width:26px;height:26px;line-height:22px;border-radius:13px;background:#c0392b;color:#fff;border:2px solid #fff;text-align:center;font-size:13px;font-weight:800;box-shadow:0 1px 4px rgba(0,0,0,.4);box-sizing:border-box}
 .pkI span{position:absolute;left:28px;top:3px;white-space:nowrap;font-size:13px;font-weight:700;color:#7a1f14;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff}
+#app.full header{display:none}#app.full .leaflet-top{top:env(safe-area-inset-top)}#app.full #panel{max-height:0!important;padding:0;border:0;overflow:hidden}
+.fullCtl{background:#fff!important;color:var(--g)!important;font-weight:800;font-size:15px;min-height:40px;padding:0 10px;border-radius:10px!important;border:2px solid rgba(0,0,0,.2)!important;box-shadow:0 2px 8px rgba(0,0,0,.2)}
 #offroute.info{background:#1f5f3f;font-size:16px}
 #offroute{position:fixed;left:56px;right:10px;top:calc(env(safe-area-inset-top) + 104px);z-index:1000;background:#d93025;color:#fff;font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #about{background:#f4f7f5;border-radius:10px;padding:10px;margin:4px 0 8px;font-size:14px}#about h3{margin:0 0 4px;font-size:17px;color:var(--g)}#about .src{font-size:12px;color:var(--mut)}#about .src a{color:var(--mut)}
@@ -647,6 +649,9 @@ $('sosSms').onclick=()=>{if(!lastFix){alert('아직 위치를 못 찾았어요. 
 $('sosCopy').onclick=async()=>{if(!lastFix)return;try{await navigator.clipboard.writeText(sosText(lastFix));alert('위치를 복사했어요. 문자나 카톡에 붙여 넣으세요.')}catch(e){prompt('아래 글을 길게 눌러 복사하세요.',sosText(lastFix))}};
 $('sosFam').onclick=()=>{const v=prompt('가족 휴대폰 번호(이 휴대폰에만 저장돼요)',localStorage.getItem(FAMK)||'');if(v===null)return;
   const n=v.replace(/[^0-9+\-]/g,'');try{n?localStorage.setItem(FAMK,n):localStorage.removeItem(FAMK)}catch(e){}if(lastFix)sosShow(lastFix);else $('sosSms').textContent=n?`💬 가족(${n})에게 내 위치 문자`:'💬 내 위치 문자 보내기(받는 사람은 직접 고르기)'};
+/* 지도 크게 보기: 버튼을 누르면 지도만 화면 전체로, 다시 누르면 원래대로(경고·긴급 화면은 그대로 보임) */
+{const F=L.Control.extend({onAdd(){const b=L.DomUtil.create('button','fullCtl');b.textContent='⛶ 크게';L.DomEvent.disableClickPropagation(b);
+  b.onclick=()=>{const on=$('app').classList.toggle('full');b.textContent=on?'✕ 작게':'⛶ 크게';setTimeout(()=>map.invalidateSize(),50)};return b}});new F({position:'topleft'}).addTo(map)}
 {const C=L.Control.extend({onAdd(){const b=L.DomUtil.create('button','sosCtl');b.textContent='🆘 긴급';L.DomEvent.disableClickPropagation(b);b.onclick=sosOpen;return b}});new C({position:'topright'}).addTo(map)}
 
 /* ───── 📒 지난 산행 기록: 종료할 때 휴대폰에 저장, 날짜별 목록·올해 합계·파일로 내보내기/불러오기 ───── */
